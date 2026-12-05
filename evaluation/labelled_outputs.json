@@ -1,0 +1,66 @@
+[
+  {
+    "id": "req-01",
+    "expected_project_type": "Website",
+    "expected_confirmed_params": ["website_type"],
+    "expected_gap_params": ["project_objective", "design_direction", "responsive_requirements", "timeline", "budget"],
+    "expected_conflicts": []
+  },
+  {
+    "id": "req-02",
+    "expected_project_type": "Website",
+    "expected_confirmed_params": ["website_type", "payment_gateway", "features"],
+    "expected_gap_params": ["timeline", "budget", "pages_and_scope"],
+    "expected_conflicts": []
+  },
+  {
+    "id": "req-03",
+    "expected_project_type": "Website",
+    "expected_confirmed_params": ["website_type"],
+    "expected_gap_params": ["timeline", "budget"],
+    "expected_conflicts": ["static_vs_ecommerce_or_auth", "no_login_vs_auth_required"]
+  },
+  {
+    "id": "req-04",
+    "expected_project_type": "Website",
+    "expected_confirmed_params": [
+      "website_type", "target_audience", "pages_and_scope", "features",
+      "payment_gateway", "user_authentication", "responsive_requirements",
+      "content_responsibility", "hosting_and_deployment", "timeline", "budget"
+    ],
+    "expected_gap_params": ["integrations", "maintenance"],
+    "expected_conflicts": []
+  },
+  {
+    "id": "req-05",
+    "expected_project_type": "Website",
+    "expected_confirmed_params": ["website_type"],
+    "expected_gap_params": ["design_direction", "features", "timeline", "budget"],
+    "expected_conflicts": []
+  },
+  {
+    "id": "req-06",
+    "expected_project_type": "Website",
+    "expected_confirmed_params": ["website_type", "features", "target_audience"],
+    "expected_gap_params": ["timeline", "budget", "pages_and_scope"],
+    "expected_conflicts": []
+  },
+  {
+    "id": "req-07",
+    "expected_project_type": "Website",
+    "expected_confirmed_params": ["website_type"],
+    "expected_gap_params": ["timeline", "budget"],
+    "expected_conflicts": ["no_payments_vs_online_checkout"]
+  },
+  {
+    "id": "req-08",
+    "expected_project_type": "Website",
+    "expected_confirmed_params": [
+      "website_type", "target_audience", "pages_and_scope", "integrations",
+      "technology_constraints", "hosting_and_deployment", "content_responsibility",
+      "timeline", "budget", "maintenance"
+    ],
+    "expected_gap_params": ["payment_gateway"],
+    "expected_conflicts": []
+  }
+]

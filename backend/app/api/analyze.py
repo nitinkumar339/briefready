@@ -1,15 +1,17 @@
-"""FastAPI router definitions for BriefReady."""
+"""API routes for health checks and project request analysis."""
+
+from __future__ import annotations
 
 from fastapi import APIRouter, status
 from fastapi.responses import JSONResponse
 
-from app.schemas.analysis import AnalyzeRequest, AnalyzeResponse, ErrorResponse
-from app.services.analyzer import run_analysis
-from app.services.qwen_client import (
-    OllamaModelNotFoundError,
-    OllamaTimeoutError,
-    OllamaUnavailableError,
-    QwenInvalidResponseError,
+from app.schemas.analysis import AnalysisResult, AnalyzeRequest, ErrorResponse
+from app.services.analysis_service import analyze_project_request
+from app.services.llm_client import (
+    LLMInvalidResponseError,
+    LLMModelNotFoundError,
+    LLMTimeoutError,
+    LLMUnavailableError,
 )
 
 router = APIRouter()
@@ -23,9 +25,8 @@ def health_check() -> dict[str, str]:
 
 @router.post(
     "/api/analyze",
-    response_model=AnalyzeResponse,
+    response_model=AnalysisResult,
     responses={
-        400: {"model": ErrorResponse},
         422: {"model": ErrorResponse},
         502: {"model": ErrorResponse},
         503: {"model": ErrorResponse},
@@ -33,11 +34,14 @@ def health_check() -> dict[str, str]:
     },
     tags=["analysis"],
 )
-async def analyze_project_request(payload: AnalyzeRequest) -> AnalyzeResponse | JSONResponse:
-    """Analyze a raw project request into structured, evidence-based output."""
+async def analyze_endpoint(payload: AnalyzeRequest) -> AnalysisResult | JSONResponse:
+    """Run the seven-stage analysis pipeline on a raw client project request."""
     try:
-        return await run_analysis(payload.project_request)
-    except OllamaModelNotFoundError as exc:
+        return await analyze_project_request(
+            text=payload.text,
+            client_answers=payload.client_answers,
+        )
+    except LLMModelNotFoundError as exc:
         return JSONResponse(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             content=ErrorResponse(
@@ -45,7 +49,7 @@ async def analyze_project_request(payload: AnalyzeRequest) -> AnalyzeResponse | 
                 error_code="MODEL_NOT_FOUND",
             ).model_dump(),
         )
-    except OllamaUnavailableError as exc:
+    except LLMUnavailableError as exc:
         return JSONResponse(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             content=ErrorResponse(
@@ -53,7 +57,7 @@ async def analyze_project_request(payload: AnalyzeRequest) -> AnalyzeResponse | 
                 error_code="AI_SERVICE_UNAVAILABLE",
             ).model_dump(),
         )
-    except OllamaTimeoutError as exc:
+    except LLMTimeoutError as exc:
         return JSONResponse(
             status_code=status.HTTP_502_BAD_GATEWAY,
             content=ErrorResponse(
@@ -61,7 +65,7 @@ async def analyze_project_request(payload: AnalyzeRequest) -> AnalyzeResponse | 
                 error_code="AI_TIMEOUT",
             ).model_dump(),
         )
-    except QwenInvalidResponseError as exc:
+    except LLMInvalidResponseError as exc:
         return JSONResponse(
             status_code=status.HTTP_502_BAD_GATEWAY,
             content=ErrorResponse(

@@ -1,0 +1,134 @@
+[
+  {
+    "id": "req-01",
+    "source": "team_written",
+    "category": "vague",
+    "text": "Hi, we need a modern, attractive website for our bakery. Make it fast and user-friendly."
+  },
+  {
+    "id": "req-02",
+    "source": "team_written",
+    "category": "incomplete",
+    "text": "Looking for a freelance developer to build an e-commerce website with Stripe checkout and product search."
+  },
+  {
+    "id": "req-03",
+    "source": "team_written",
+    "category": "contradictory",
+    "text": "We need a simple static website with no login, but customers must have user accounts and online payments."
+  },
+  {
+    "id": "req-04",
+    "source": "team_written",
+    "category": "well_structured",
+    "text": "We need an e-commerce website for pet owners. Pages: Home, Shop, Product Detail, Cart, Checkout. Features: search, Stripe checkout, customer login. Responsive mobile-first design. We will provide all copy and photos. Hosting on Vercel. Target launch: 6 weeks. Budget: $3,500."
+  },
+  {
+    "id": "req-05",
+    "source": "real_anonymised",
+    "category": "vague",
+    "text": "Need a professional website for my consulting practice. Nothing too complicated, just something clean and easy to use."
+  },
+  {
+    "id": "req-06",
+    "source": "real_anonymised",
+    "category": "incomplete",
+    "text": "Can you build a booking website for our dental clinic? Patients should be able to book appointments online."
+  },
+  {
+    "id": "req-07",
+    "source": "real_anonymised",
+    "category": "contradictory",
+    "text": "We want a free informational website with no online payments, though clients need to pay by credit card checkout on the site."
+  },
+  {
+    "id": "req-08",
+    "source": "real_anonymised",
+    "category": "well_structured",
+    "text": "Looking for a portfolio website for a freelance architect. Pages: Work, About, Contact. Contact form integrated with HubSpot. Built with Next.js and deployed on Vercel. Copy and architectural photos provided by us. Launch in 4 weeks, budget $2,000, plus monthly maintenance."
+  },
+  {
+    "id": "req-09",
+    "source": "team_written",
+    "category": "vague",
+    "text": "We want a secure, fast web portal for our local gym members."
+  },
+  {
+    "id": "req-10",
+    "source": "team_written",
+    "category": "incomplete",
+    "text": "Build a landing page for our SaaS product launch with Mailchimp newsletter signup."
+  },
+  {
+    "id": "req-11",
+    "source": "team_written",
+    "category": "contradictory",
+    "text": "Need a full e-commerce multi-vendor marketplace with custom booking engine launched in 2 days on a minimal budget under $500."
+  },
+  {
+    "id": "req-12",
+    "source": "team_written",
+    "category": "well_structured",
+    "text": "B2B SaaS marketing website for HR teams. Objective: generate demo requests. Pages: Home, Features, Pricing, Blog, Book a Demo. Integrations: Calendly and Google Analytics. Tech: WordPress. Timeline: 5 weeks. Budget: $4,000."
+  },
+  {
+    "id": "req-13",
+    "source": "real_anonymised",
+    "category": "vague",
+    "text": "Hey, can you redo our company site? Right now it looks outdated and we want something modern and professional."
+  },
+  {
+    "id": "req-14",
+    "source": "real_anonymised",
+    "category": "incomplete",
+    "text": "We are opening a yoga studio and need a website with class schedules and instructor bios."
+  },
+  {
+    "id": "req-15",
+    "source": "real_anonymised",
+    "category": "contradictory",
+    "text": "Build a brochure site with no backend, and include a member portal with user authentication and admin dashboard."
+  },
+  {
+    "id": "req-16",
+    "source": "real_anonymised",
+    "category": "well_structured",
+    "text": "Restaurant website for dine-in and takeaway customers. Pages: Menu, Reservations, Location, Contact. Features: table reservation form and Google Maps embed. Mobile-friendly design. We will supply menu text and photos. Budget: $1,800. Timeline: 3 weeks."
+  },
+  {
+    "id": "req-17",
+    "source": "team_written",
+    "category": "vague",
+    "text": "Need an attractive online store that is easy to use for selling handmade candles."
+  },
+  {
+    "id": "req-18",
+    "source": "team_written",
+    "category": "incomplete",
+    "text": "We need a bilingual English/Spanish website for our law firm with a contact form."
+  },
+  {
+    "id": "req-19",
+    "source": "team_written",
+    "category": "contradictory",
+    "text": "We want a website with no user accounts, but users must sign up and log in to view courses."
+  },
+  {
+    "id": "req-20",
+    "source": "real_anonymised",
+    "category": "incomplete",
+    "text": "Looking to launch a Shopify website for our skincare brand. We have 25 products and need Razorpay checkout."
+  },
+  {
+    "id": "req-21",
+    "source": "real_anonymised",
+    "category": "vague",
+    "text": "We need a fast website for our logistics company. Also let us know your fee and milestone payment schedule."
+  },
+  {
+    "id": "req-22",
+    "source": "team_written",
+    "category": "well_structured",
+    "text": "Non-profit donation website for animal rescue. Objective: increase monthly recurring donations. Pages: Home, Adopt, Donate, Stories, Contact. Features: Stripe recurring donations, newsletter signup. Responsive design. Content provided by our team. Timeline: 8 weeks. Budget: $5,000."
+  }
+]

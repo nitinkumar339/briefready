@@ -13,15 +13,15 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.services.analyzer import run_analysis
+from app.services.analysis_service import analyze_project_request
 
 
 async def main() -> None:
     sample_request = (
         "Hi, we need an e-commerce website with online payments for our clothing brand. "
-        "Maybe also add a loyalty points feature if possible. Let us know what you need."
+        "We want a modern design and maybe a blog section. Let us know what else you need."
     )
-    result = await run_analysis(sample_request)
+    result = await analyze_project_request(sample_request)
     print(json.dumps(result.model_dump(), indent=2))
 
 

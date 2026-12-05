@@ -6,14 +6,17 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     """Runtime settings for the BriefReady FastAPI backend.
 
-    Configuration values can be overridden via environment variables or a local
-    .env file excluded from version control.
+    Configuration values are read from environment variables or a local .env
+    file excluded from version control.
     """
 
     app_env: str = "development"
-    ollama_base_url: str = "http://localhost:11434"
-    ollama_model: str = "qwen3:8b"
-    ollama_timeout: float = 120.0
+    llm_provider: str = "ollama"
+    llm_base_url: str = "http://localhost:11434"
+    llm_model: str = "qwen3:8b"
+    llm_timeout: float = 120.0
+    llm_temperature: float = 0.1
+    max_input_chars: int = 5000
     allowed_origins: str = "http://localhost:3000"
 
     model_config = SettingsConfigDict(

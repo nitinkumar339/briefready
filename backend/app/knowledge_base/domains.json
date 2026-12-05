@@ -1,0 +1,31 @@
+{
+  "version": "1.0.0",
+  "domains": [
+    {
+      "id": "software_technology",
+      "label": "Software & Technology",
+      "supported_in_mvp": true,
+      "project_types": [
+        {
+          "id": "website",
+          "label": "Website",
+          "supported_in_mvp": true,
+          "min_confidence": 0.55,
+          "description": "Marketing websites, company sites, e-commerce storefronts, portfolios, landing pages, or web portals."
+        },
+        {
+          "id": "mobile_app",
+          "label": "Mobile App",
+          "supported_in_mvp": false,
+          "description": "Native or cross-platform iOS/Android mobile applications (outside MVP scope)."
+        },
+        {
+          "id": "desktop_software",
+          "label": "Desktop Software",
+          "supported_in_mvp": false,
+          "description": "Installed desktop applications (outside MVP scope)."
+        }
+      ]
+    }
+  ]
+}

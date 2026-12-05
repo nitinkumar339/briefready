@@ -1,71 +1,84 @@
 /**
- * TypeScript types matching the BriefReady POST /api/analyze API contract.
+ * TypeScript types matching the Round 2 BriefReady API contract.
  * Keep in sync with backend/app/schemas/analysis.py and docs/API_CONTRACT.md.
  */
 
 export const TO_BE_CONFIRMED = "To be confirmed" as const;
+export const DRAFT_NOTICE = "Draft, not agreed" as const;
+export const MAX_INPUT_CHARS = 5000;
+
+export type FindingStatus = "Confirmed" | "Unclear" | "Missing" | "Conflict";
+export type PriorityLevel = "Blocker" | "Important" | "Optional";
+export type ApplicabilityStatus = "Applicable" | "Not Applicable" | "Undetermined";
 
 export interface AnalyzeRequest {
-  project_request: string;
+  text: string;
+  client_answers?: Record<string, string> | null;
 }
 
-export interface ConfirmedItem {
-  id: string;
-  requirement: string;
-  evidence: string;
-  category?: string | null;
-}
-
-export interface UnclearItem {
-  id: string;
-  item: string;
+export interface Finding {
+  parameter_id: string;
+  label: string;
+  status: FindingStatus;
+  quote?: string | null;
+  quote_start?: number | null;
+  quote_end?: number | null;
+  quote_2?: string | null;
+  quote_2_start?: number | null;
+  quote_2_end?: number | null;
   reason: string;
-  evidence: string;
+  priority: PriorityLevel;
+  applicability: ApplicabilityStatus;
+  vague_term?: string | null;
 }
 
-export interface MissingItem {
-  id: string;
-  item: string;
-  impact: string;
-}
-
-export type QuestionPriority = "high" | "medium" | "low";
-
-export interface QuestionItem {
-  id: string;
-  question: string;
-  priority: QuestionPriority;
-  related_to: string;
-}
-
-export type DeliverableStatus = "confirmed" | "to_be_confirmed";
-
-export interface DeliverableItem {
-  id: string;
-  title: string;
-  description: string;
-  status: DeliverableStatus;
+export interface Question {
+  parameter_id: string;
+  text: string;
+  priority: PriorityLevel;
 }
 
 export interface ProjectBrief {
-  project_title: string;
-  overview: string;
-  objectives: string[];
-  target_users: string;
-  confirmed_scope: string[];
-  out_of_scope: string[];
+  draft_notice: string;
+  project_type: string;
+  project_objective: string;
+  target_audience: string;
+  website_type: string;
+  pages_and_scope: string[];
+  features: string[];
+  user_authentication: string;
+  payment_gateway: string;
+  design_direction: string;
+  responsive_requirements: string;
+  integrations: string[];
+  content_responsibility: string;
+  technology_constraints: string;
+  hosting_and_deployment: string;
   timeline: string;
   budget: string;
-  constraints_and_assumptions: string[];
+  maintenance: string;
 }
 
-export interface AnalyzeResponse {
-  confirmed: ConfirmedItem[];
-  unclear: UnclearItem[];
-  missing: MissingItem[];
-  questions: QuestionItem[];
-  deliverables: DeliverableItem[];
-  project_brief: ProjectBrief;
+export interface AnalysisResult {
+  project_type: string | NoneOrString;
+  classification_confidence: number;
+  findings: Finding[];
+  questions: Question[];
+  brief: ProjectBrief;
+  warnings: string[];
+}
+
+type NoneOrString = string | null;
+
+export interface BriefExportRequest {
+  brief: ProjectBrief;
+  questions?: Question[] | null;
+  format: "markdown" | "plain";
+}
+
+export interface BriefExportResponse {
+  formatted_text: string;
+  format: "markdown" | "plain";
 }
 
 export interface ApiErrorResponse {

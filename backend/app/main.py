@@ -3,13 +3,14 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routes import router
+from app.api.analyze import router as analyze_router
+from app.api.briefs import router as briefs_router
 from app.core.config import settings
 
 app = FastAPI(
     title="BriefReady API",
     description="Converts vague project requests into structured, evidence-based project briefs.",
-    version="0.1.0",
+    version="0.2.0",
 )
 
 app.add_middleware(
@@ -20,4 +21,5 @@ app.add_middleware(
     allow_headers=["Content-Type"],
 )
 
-app.include_router(router)
+app.include_router(analyze_router)
+app.include_router(briefs_router)

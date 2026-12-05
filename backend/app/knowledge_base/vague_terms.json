@@ -1,0 +1,61 @@
+{
+  "version": "1.0.0",
+  "vague_terms": [
+    {
+      "term": "modern",
+      "definition": "Subjective aesthetic descriptor without concrete visual, layout, or reference criteria.",
+      "trigger_condition": "appears_without_specific_reference",
+      "context_exceptions": ["modern browser", "modern browsers", "modern api"],
+      "related_parameter_id": "design_direction",
+      "question_template": "You mentioned a 'modern' look—can you share 2–3 reference websites or brand guidelines that illustrate the style you want?"
+    },
+    {
+      "term": "user-friendly",
+      "definition": "Subjective usability goal without measurable user flows, accessibility targets, or UX criteria.",
+      "trigger_condition": "appears_without_measurable_ux_criteria",
+      "context_exceptions": [],
+      "related_parameter_id": "responsive_requirements",
+      "question_template": "What specific usability goals or user flows matter most for making the site 'user-friendly' (e.g., 2-step checkout, WCAG AA, mobile-first navigation)?"
+    },
+    {
+      "term": "fast",
+      "definition": "Unquantified performance expectation without target metrics, load-time budgets, or traffic assumptions.",
+      "trigger_condition": "appears_without_performance_metric",
+      "context_exceptions": ["fast-growing", "fast food", "fast fashion"],
+      "related_parameter_id": "responsive_requirements",
+      "question_template": "You asked for a 'fast' website—do you have specific performance targets (e.g., Core Web Vitals, under 2s load time) or expected traffic levels?"
+    },
+    {
+      "term": "attractive",
+      "definition": "Subjective visual preference without concrete branding, color palette, or layout examples.",
+      "trigger_condition": "appears_without_specific_reference",
+      "context_exceptions": [],
+      "related_parameter_id": "design_direction",
+      "question_template": "What visual elements or reference sites match what you consider 'attractive' for your brand?"
+    },
+    {
+      "term": "secure",
+      "definition": "Broad security expectation without specifying authentication, compliance, or data protection requirements.",
+      "trigger_condition": "appears_without_security_standard",
+      "context_exceptions": ["securely hosted"],
+      "related_parameter_id": "user_authentication",
+      "question_template": "You mentioned 'secure'—are there specific security or compliance requirements (e.g., HTTPS, MFA, GDPR, PCI-DSS) we must support?"
+    },
+    {
+      "term": "professional",
+      "definition": "Subjective tone/design descriptor lacking concrete brand guidelines or examples.",
+      "trigger_condition": "appears_without_specific_reference",
+      "context_exceptions": ["professional services"],
+      "related_parameter_id": "design_direction",
+      "question_template": "What brand tone, typography, or reference websites best represent the 'professional' feel you are aiming for?"
+    },
+    {
+      "term": "easy to use",
+      "definition": "Subjective usability phrase without concrete workflow, admin, or customer interaction details.",
+      "trigger_condition": "appears_without_measurable_ux_criteria",
+      "context_exceptions": [],
+      "related_parameter_id": "features",
+      "question_template": "Which workflows need to be 'easy to use'—for example, customer navigation, checkout, or admin content updates?"
+    }
+  ]
+}

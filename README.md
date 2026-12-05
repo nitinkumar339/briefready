@@ -2,57 +2,55 @@
 
 **Team:** ChakraView
 
-BriefReady is a web application for freelancers and small teams that converts raw, vague project requests (from chat, email, or notes) into structured, evidence-based project briefs.
+BriefReady is an evidence-first web application for freelancers and small teams that converts raw, vague client project requests into structured, editable draft project briefs.
 
-> **Current Status:** Backend Qwen 3 8B (Ollama) integration and deterministic evidence validation are implemented. Full frontend UI is scheduled for Phase 1.
+## Key Features
 
-## Core Principles
-
-- **Evidence-Backed Classification:** Requirements are classified into `confirmed`, `unclear`, and `missing`. Confirmed and unclear items cite exact phrases from the original request.
-- **No Fabricated Evidence:** Missing items never invent evidence.
-- **Honest Briefs:** The editable project brief uses confirmed information only and displays `"To be confirmed"` for any unresolved field.
+- **Seven-Stage Sequential Pipeline:** Classifier → Rule-based Parameter Selector → Extractor → Status Labeler → Deterministic Validator → Question Generator → Template Brief Generator.
+- **Verified Evidence Grounding:** `Confirmed` and `Unclear` findings cite exact quotes and character offsets from the original request; `Missing` items never fabricate evidence.
+- **Deterministic Conflict & Vague-Term Checks:** Conflicts are detected exclusively in Python using `validation_rules.json`, and subjective descriptors are flagged via `vague_terms.json`.
+- **Interactive Review & Re-Analysis:** Edit or dismiss findings, supply client clarification answers to re-run validation, edit the `"Draft, not agreed"` brief (`"To be confirmed"` for unresolved fields), and copy questions or formatted briefs.
 
 ## Tech Stack
 
-- **Frontend:** Next.js 16, React, TypeScript, Tailwind CSS (Target: Vercel)
-- **Backend:** Python, FastAPI, Pydantic (Target: Render)
-- **AI:** Qwen 3 8B (`qwen3:8b`) running locally via Ollama (backend-only)
+- **Frontend:** Next.js 16, React 19, TypeScript, Tailwind CSS 4
+- **Backend:** Python, FastAPI, Pydantic, `httpx`
+- **AI:** Provider-neutral `llm_client.py` (Qwen 3 8B via local Ollama in development)
+- **Knowledge Base:** Versioned JSON files (`backend/app/knowledge_base/`)
+- **Testing:** Pytest, ESLint, TypeScript
 
-## Repository Structure
+## Quick Start
 
-```text
-briefready/
-├── frontend/                 # Next.js 16 + TypeScript + Tailwind CSS
-│   ├── src/
-│   │   ├── app/              # App Router pages and layout
-│   │   ├── components/       # UI components (Phase 1+)
-│   │   ├── lib/              # Typed API client
-│   │   └── types/            # TypeScript API contract types
-│   ├── .env.example
-│   ├── package.json
-│   └── tsconfig.json
-├── backend/                  # Python + FastAPI
-│   ├── app/
-│   │   ├── api/              # Route handlers (/health, /api/analyze)
-│   │   ├── core/             # Environment config & CORS
-│   │   ├── schemas/          # Pydantic request/response models
-│   │   ├── services/         # Qwen client (Ollama), analyzer, evidence validator
-│   │   └── main.py           # FastAPI entry point
-│   ├── tests/                # Backend test suite
-│   ├── .env.example
-│   └── requirements.txt
-├── docs/
-│   ├── ARCHITECTURE.md       # System design, AI workflow, security, deployment
-│   ├── API_CONTRACT.md       # POST /api/analyze contract & examples
-│   ├── SETUP.md              # Local setup and API testing guide
-│   └── TEAM_TASKS.md         # Workstreams, folder ownership, GitHub workflow
-├── .gitignore
-└── README.md
+### 1. Start Ollama with Qwen 3 8B
+```bash
+ollama pull qwen3:8b
+ollama serve
+```
+
+### 2. Run Backend (`backend/`)
+```powershell
+Copy-Item .env.example .env
+uvicorn app.main:app --reload --port 8000
+```
+
+### 3. Run Frontend (`frontend/`)
+```powershell
+Copy-Item .env.example .env.local
+npm install
+npm run dev
+```
+
+### 4. Run Tests
+```powershell
+cd backend
+python -m pytest -v
 ```
 
 ## Documentation
 
 - [Architecture](docs/ARCHITECTURE.md)
 - [API Contract](docs/API_CONTRACT.md)
-- [Local Setup Guide](docs/SETUP.md)
-- [Team Tasks & GitHub Workflow](docs/TEAM_TASKS.md)
+- [Setup Guide](docs/SETUP.md)
+- [Team Tasks](docs/TEAM_TASKS.md)
+- [AI Disclosure](docs/AI_DISCLOSURE.md)
+- [Limitations](docs/LIMITATIONS.md)

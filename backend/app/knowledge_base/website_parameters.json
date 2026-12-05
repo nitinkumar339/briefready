@@ -1,0 +1,117 @@
+{
+  "version": "1.0.0",
+  "parameters": [
+    {
+      "id": "project_objective",
+      "label": "Project Objective",
+      "applicable_project_types": ["Website"],
+      "default_priority": "Blocker",
+      "question_template": "What is the primary business goal or outcome you want this website to achieve?"
+    },
+    {
+      "id": "target_audience",
+      "label": "Target Audience",
+      "applicable_project_types": ["Website"],
+      "default_priority": "Important",
+      "question_template": "Who are the primary users or customers visiting this website?"
+    },
+    {
+      "id": "website_type",
+      "label": "Website Type",
+      "applicable_project_types": ["Website"],
+      "default_priority": "Blocker",
+      "question_template": "What kind of website do you need (e.g., marketing site, e-commerce store, portfolio, booking portal)?"
+    },
+    {
+      "id": "pages_and_scope",
+      "label": "Pages and Scope",
+      "applicable_project_types": ["Website"],
+      "default_priority": "Blocker",
+      "question_template": "Which specific pages or sections must be included in the initial launch?"
+    },
+    {
+      "id": "features",
+      "label": "Features",
+      "applicable_project_types": ["Website"],
+      "default_priority": "Blocker",
+      "question_template": "What core interactive features (e.g., contact forms, search, cart, booking) are required?"
+    },
+    {
+      "id": "user_authentication",
+      "label": "User Authentication",
+      "applicable_project_types": ["Website"],
+      "default_priority": "Important",
+      "question_template": "Do users or admins need to sign up and log in, and if so, what roles are required?"
+    },
+    {
+      "id": "payment_gateway",
+      "label": "Payment Gateway",
+      "applicable_project_types": ["Website"],
+      "default_priority": "Important",
+      "question_template": "Does the website itself need customer online checkout/payment processing, and which payment gateway is preferred?"
+    },
+    {
+      "id": "design_direction",
+      "label": "Design Direction",
+      "applicable_project_types": ["Website"],
+      "default_priority": "Important",
+      "question_template": "Do you have brand guidelines, reference websites, or specific visual style preferences?"
+    },
+    {
+      "id": "responsive_requirements",
+      "label": "Responsive Requirements",
+      "applicable_project_types": ["Website"],
+      "default_priority": "Important",
+      "question_template": "Are there specific mobile, tablet, or desktop viewport priorities or accessibility standards required?"
+    },
+    {
+      "id": "integrations",
+      "label": "Integrations",
+      "applicable_project_types": ["Website"],
+      "default_priority": "Important",
+      "question_template": "Which third-party tools or APIs (e.g., CRM, analytics, email marketing, CMS) must the website integrate with?"
+    },
+    {
+      "id": "content_responsibility",
+      "label": "Content Responsibility",
+      "applicable_project_types": ["Website"],
+      "default_priority": "Important",
+      "question_template": "Will you provide all copy, images, and product data, or is content creation part of the project scope?"
+    },
+    {
+      "id": "technology_constraints",
+      "label": "Technology Constraints",
+      "applicable_project_types": ["Website"],
+      "default_priority": "Optional",
+      "question_template": "Do you have a required tech stack, CMS, or platform constraint (e.g., Next.js, WordPress, Shopify)?"
+    },
+    {
+      "id": "hosting_and_deployment",
+      "label": "Hosting and Deployment",
+      "applicable_project_types": ["Website"],
+      "default_priority": "Optional",
+      "question_template": "Where will the website be hosted, and do you already own the domain and hosting accounts?"
+    },
+    {
+      "id": "timeline",
+      "label": "Timeline",
+      "applicable_project_types": ["Website"],
+      "default_priority": "Blocker",
+      "question_template": "What is your target launch date or key milestone schedule?"
+    },
+    {
+      "id": "budget",
+      "label": "Budget",
+      "applicable_project_types": ["Website"],
+      "default_priority": "Blocker",
+      "question_template": "What is your budget range for this website project?"
+    },
+    {
+      "id": "maintenance",
+      "label": "Maintenance",
+      "applicable_project_types": ["Website"],
+      "default_priority": "Optional",
+      "question_template": "Will you need ongoing maintenance, updates, or post-launch support?"
+    }
+  ]
+}

@@ -1,0 +1,79 @@
+{
+  "version": "1.0.0",
+  "conflict_pairs": [
+    {
+      "id": "static_vs_ecommerce_or_auth",
+      "description": "A purely static/brochure website conflicts with dynamic features like user accounts or online checkout.",
+      "parameter_a": "website_type",
+      "keywords_a": ["static site", "static website", "brochure site", "simple informational site", "no backend"],
+      "parameter_b": "features",
+      "keywords_b": ["user login", "user accounts", "sign up", "online payments", "checkout", "shopping cart", "admin dashboard"],
+      "reason": "The request asks for a static/informational website while also requesting dynamic features (such as user accounts or online checkout)."
+    },
+    {
+      "id": "no_login_vs_auth_required",
+      "description": "Explicitly stating no login/accounts conflicts with requiring user login, portals, or member-only areas.",
+      "parameter_a": "user_authentication",
+      "keywords_a": ["no login", "without login", "no user accounts", "no authentication", "no sign up"],
+      "parameter_b": "user_authentication",
+      "keywords_b": ["login", "user accounts", "member portal", "sign up", "user dashboard", "authentication"],
+      "reason": "The request both excludes user authentication and requires login or account-based features."
+    },
+    {
+      "id": "no_payments_vs_online_checkout",
+      "description": "Stating no online payments conflicts with requiring a website customer payment gateway.",
+      "parameter_a": "payment_gateway",
+      "keywords_a": ["no online payment", "no payments", "without payments", "no checkout", "free only", "cash only"],
+      "parameter_b": "payment_gateway",
+      "keywords_b": ["online payment", "online payments", "stripe", "paypal", "razorpay", "credit card checkout", "accept payments"],
+      "reason": "The request both excludes online customer payments and asks for online payment processing."
+    },
+    {
+      "id": "low_budget_vs_enterprise_scope",
+      "description": "A minimal/very low budget conflicts with custom enterprise-scale multi-system scope.",
+      "parameter_a": "budget",
+      "keywords_a": ["under $500", "under 500", "very tight budget", "minimal budget", "cheap", "free"],
+      "parameter_b": "features",
+      "keywords_b": ["custom ai", "multi-vendor marketplace", "erp integration", "custom mobile app", "real-time video"],
+      "reason": "The stated minimal budget conflicts with the high-complexity custom features requested."
+    },
+    {
+      "id": "urgent_timeline_vs_large_custom_build",
+      "description": "An immediate/few-days deadline conflicts with a full custom multi-feature website build.",
+      "parameter_a": "timeline",
+      "keywords_a": ["this weekend", "in 2 days", "in 3 days", "by tomorrow", "asap", "within a week"],
+      "parameter_b": "features",
+      "keywords_b": ["multi-vendor", "custom crm", "full e-commerce", "custom booking engine", "erp integration"],
+      "reason": "The requested immediate timeline conflicts with the complexity of the custom features described."
+    }
+  ],
+  "payment_separation": {
+    "description": "Separate website customer payment gateway functionality from freelancer-client billing/payment terms.",
+    "freelancer_billing_phrases": [
+      "pay you",
+      "your fee",
+      "your invoice",
+      "milestone payment",
+      "deposit",
+      "upfront",
+      "hourly rate",
+      "fixed price",
+      "budget"
+    ],
+    "customer_gateway_phrases": [
+      "stripe",
+      "paypal",
+      "razorpay",
+      "checkout",
+      "accept payments",
+      "credit card",
+      "online payments",
+      "pay online"
+    ]
+  },
+  "status_rules": {
+    "vague_term_forces_unclear": true,
+    "allow_llm_conflict": false,
+    "unresolved_brief_value": "To be confirmed"
+  }
+}
