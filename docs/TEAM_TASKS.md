@@ -67,23 +67,23 @@ This document divides MVP development into six role-aligned workstreams with exp
   - Validated `POST /api/analyze` endpoint integrating `analyzer.py` and `evidence_validator.py`
   - Deterministic evidence guardrail passing unit and contract tests
 - **Integration Dependencies:**
-  - Consumes `run_analysis()` / Gemini structured output from **Rudransh Singh**.
+  - Consumes `run_analysis()` / Qwen structured output from **Rudransh Singh**.
   - Must coordinate any schema changes with **Ashutosh Kumar** (`frontend/src/types/analysis.ts`) and **Jitin Rajput** (`docs/API_CONTRACT.md`).
 
 ---
 
 ### 4. Rudransh Singh — AI/NLP Developer
-- **Branch Name:** `feat/ai-gemini-pipeline`
+- **Branch Name:** `feat/ai-qwen-pipeline`
 - **Owned Paths:**
-  - `backend/app/services/gemini_client.py`
+  - `backend/app/services/qwen_client.py`
   - `backend/app/services/analyzer.py`
 - **Responsibilities:**
-  - Implement backend-only Gemini API integration using `google-genai` and `settings.gemini_api_key`
+  - Implement backend-only Qwen 3 8B integration via Ollama (`/api/chat`) using `httpx` and `settings.ollama_base_url` / `settings.ollama_model`
   - Design structured-output prompts for classifying `confirmed`, `unclear`, and `missing` items with exact verbatim evidence phrases
   - Generate prioritized `questions`, `deliverables`, and `project_brief` drafts without converting assumptions into confirmed facts
-  - Handle Gemini timeouts, rate limits, and malformed JSON responses gracefully
+  - Handle Ollama unavailability, model-not-found, timeouts, and malformed JSON responses gracefully
 - **Expected Deliverables:**
-  - Reliable `GeminiClient` and `run_analysis()` orchestration returning `AnalyzeResponse`-compatible data
+  - Reliable `QwenClient` and `run_analysis()` orchestration returning `AnalyzeResponse`-compatible data
   - Prompt and parsing logic resilient to vague, messy chat/email/note inputs
 - **Integration Dependencies:**
   - Outputs feed directly into **Piyush Singh**'s `evidence_validator.py` and `backend/app/api/routes.py`.
@@ -100,7 +100,7 @@ This document divides MVP development into six role-aligned workstreams with exp
   - Write unit and integration tests for Pydantic validation (`422`), evidence substring verification, `"To be confirmed"` enforcement, and error handling
   - Evaluate AI output accuracy (evidence fidelity, hallucination rate, question relevance) and report regressions
 - **Expected Deliverables:**
-  - Automated `pytest` suite covering API contract, edge cases, and mocked Gemini responses
+  - Automated `pytest` suite covering API contract, edge cases, and mocked Ollama/Qwen responses
   - Evaluation checklist and verification report before phase sign-off
 - **Integration Dependencies:**
   - Tests against schemas and services built by **Piyush Singh** and **Rudransh Singh**, and verifies end-to-end flows with **Ashutosh Kumar**.
@@ -132,7 +132,7 @@ This document divides MVP development into six role-aligned workstreams with exp
   - `feat/integration-orchestration` (Arnav Sachan)
   - `feat/frontend-ui` (Ashutosh Kumar)
   - `feat/backend-api-validation` (Piyush Singh)
-  - `feat/ai-gemini-pipeline` (Rudransh Singh)
+  - `feat/ai-qwen-pipeline` (Rudransh Singh)
   - `feat/qa-evaluation` (Nitin Kumar)
   - `feat/uiux-docs` (Jitin Rajput)
 

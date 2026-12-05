@@ -5,7 +5,7 @@
 - **Git** (2.40+)
 - **Node.js** (20+ LTS) and `npm`
 - **Python** (3.11+) and `pip`
-- A **Gemini API key** (required in Phase 1+ for live AI analysis; not required for Phase 0 structure checks)
+- **Ollama** (local LLM runtime) with **Qwen 3 8B** (`qwen3:8b`) pulled locally
 
 ---
 
@@ -18,7 +18,25 @@ cd briefready
 
 ---
 
-## 2. Backend Setup (`backend/`)
+## 2. Ollama & Qwen 3 8B Setup
+
+Install Ollama from [ollama.com](https://ollama.com), then download the Qwen 3 8B model:
+
+```bash
+ollama pull qwen3:8b
+```
+
+Start the Ollama service (if not already running in the background):
+
+```bash
+ollama serve
+```
+
+Verify Ollama is reachable at `http://localhost:11434`.
+
+---
+
+## 3. Backend Setup (`backend/`)
 
 Create a virtual environment, install dependencies, and configure `.env`:
 
@@ -43,12 +61,13 @@ cp .env.example .env
 Open `backend/.env` and set your local values:
 ```env
 APP_ENV=development
-GEMINI_API_KEY=your_actual_gemini_api_key
-GEMINI_MODEL=gemini-2.5-flash
+OLLAMA_BASE_URL=http://localhost:11434
+OLLAMA_MODEL=qwen3:8b
+OLLAMA_TIMEOUT=120
 ALLOWED_ORIGINS=http://localhost:3000
 ```
 
-> **Security:** Never commit `backend/.env` or paste real keys into `backend/.env.example`.
+> **Security:** Never commit `backend/.env`. Keep `backend/.env.example` free of real credentials.
 
 ### Run the Backend Server
 
@@ -62,7 +81,7 @@ uvicorn app.main:app --reload --port 8000
 
 ---
 
-## 3. Frontend Setup (`frontend/`)
+## 4. Frontend Setup (`frontend/`)
 
 Open a new terminal in `frontend/`:
 
@@ -98,7 +117,21 @@ Open `http://localhost:3000` in your browser.
 
 ---
 
-## 4. Testing the API
+## 5. Testing the API
+
+### Run Automated Unit Tests (Mocked Ollama)
+
+From `backend/`:
+```bash
+python -m pytest -v
+```
+
+### Run Manual Local Ollama Integration Test
+
+With `ollama serve` running and `qwen3:8b` pulled:
+```bash
+python tests/manual_ollama_test.py
+```
 
 ### Health Check
 
@@ -112,9 +145,9 @@ Invoke-RestMethod -Uri "http://localhost:8000/health" -Method Get
 curl http://localhost:8000/health
 ```
 
-Expected response in Phase 0:
+Expected response:
 ```json
-{"status":"ok","phase":"0"}
+{"status":"ok"}
 ```
 
 ### Analyze Endpoint (`POST /api/analyze`)
@@ -134,4 +167,4 @@ curl -X POST http://localhost:8000/api/analyze \
   -d '{"project_request": "We need a marketing website for our bakery."}'
 ```
 
-> **Note:** In Phase 0, `POST /api/analyze` is a contract placeholder and returns `501 Not Implemented` (or `422 Unprocessable Entity` if `project_request` is blank). Full AI analysis is implemented in later phases.
+> **Note:** Ensure Ollama is running locally with `qwen3:8b` pulled before calling `POST /api/analyze`. Blank requests return `422 Unprocessable Entity`.
