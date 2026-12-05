@@ -21,16 +21,16 @@ BriefReady follows a clean two-tier client-server architecture with a strict bou
 |  Next.js 16 + React + TypeScript  |      POST /api/analyze     |            Python + FastAPI           |
 |           Tailwind CSS            | <------------------------- |                                       |
 +-----------------------------------+    Structured Brief JSON   |  1. Pydantic Request Validation       |
-                                                                 |  2. Gemini API Service (Structured)   |
-                                                                 |  3. Deterministic Evidence Validator  |
-                                                                 |  4. Brief Assembly ("To be confirmed")|
-                                                                 +---------------------------------------+
-                                                                                     |
-                                                                                     | HTTPS (Backend-only key)
-                                                                                     v
-                                                                 +---------------------------------------+
-                                                                 |              Gemini API               |
-                                                                 +---------------------------------------+
+                                                                 |  2. Qwen 3 8B Service (Ollama)      |
+|  3. Deterministic Evidence Validator  |
+|  4. Brief Assembly ("To be confirmed")|
++---------------------------------------+
+                    |
+                    | HTTP (/api/chat)
+                    v
++---------------------------------------+
+|         Ollama (Qwen 3 8B)            |
++---------------------------------------+
 ```
 
 ---
@@ -42,11 +42,11 @@ BriefReady follows a clean two-tier client-server architecture with a strict bou
 - **Structured Display:** Render `confirmed`, `unclear`, `missing`, `questions`, `deliverables`, and `project_brief` in clear, scannable sections with highlighted evidence quotes.
 - **Editing & Copy:** Allow the user to edit generated brief fields, deliverables, and questions in-memory and copy formatted output to the clipboard.
 - **Type Safety:** Maintain TypeScript interfaces in `frontend/src/types/analysis.ts` aligned with the backend API contract.
-- **No AI / No Secrets:** Never call Gemini directly or store/reference `GEMINI_API_KEY`.
+- **No AI / No Direct Model Calls:** Never call Ollama or any AI service directly from the browser.
 
 ### Backend (`backend/`)
 - **Request Validation:** Validate incoming payloads via Pydantic (`AnalyzeRequest`), rejecting empty/whitespace-only or oversized requests.
-- **AI Orchestration:** Encapsulate all Gemini API calls inside `backend/app/services/gemini_client.py` and `analyzer.py`.
+- **AI Orchestration:** Encapsulate all Ollama/Qwen HTTP calls inside `backend/app/services/qwen_client.py` and `analyzer.py`.
 - **Deterministic Validation:** Verify AI output before returning it to the client (`evidence_validator.py` + Pydantic `AnalyzeResponse`).
 - **CORS & Security:** Restrict cross-origin requests to configured frontend origins via `ALLOWED_ORIGINS`.
 
@@ -56,7 +56,7 @@ BriefReady follows a clean two-tier client-server architecture with a strict bou
 
 1. **Receive Input:** `POST /api/analyze` receives `{ "project_request": "..." }`.
 2. **Pydantic Input Check:** Trims whitespace, enforces non-empty text and max length bounds.
-3. **Gemini Extraction:** The backend sends the raw request with a structured-output prompt/schema instructing Gemini to:
+3. **Qwen Extraction:** The backend sends the raw request to Ollama (`/api/chat`, `qwen3:8b`) with structured-output schema constraints instructing Qwen to:
    - Classify items into `confirmed`, `unclear`, and `missing`.
    - Extract exact verbatim substrings from `project_request` as `evidence` for `confirmed` and `unclear`.
    - Generate prioritized client clarification `questions` (`high`, `medium`, `low`).
@@ -87,15 +87,15 @@ Because LLMs can hallucinate quotes or promote assumptions into facts, BriefRead
 | Blank or malformed request JSON | `422 Unprocessable Entity` | FastAPI/Pydantic returns field-level validation details. |
 | Request exceeds policy limits | `400 Bad Request` | Returns structured `ErrorResponse` (`detail`, `error_code`). |
 | Phase 0 unimplemented endpoint | `501 Not Implemented` | Returned by `POST /api/analyze` during Phase 0. |
-| Gemini API timeout or upstream error | `502 Bad Gateway` / `503 Service Unavailable` | Backend logs error internally without leaking secrets and returns a safe message. |
-| AI output fails schema or evidence checks | `502 Bad Gateway` | Backend retries once or returns a structured failure rather than unvalidated output. |
+| Ollama unavailable or model not installed | `503 Service Unavailable` | Returns `ErrorResponse` (`AI_SERVICE_UNAVAILABLE` or `MODEL_NOT_FOUND`). |
+| Ollama timeout or invalid AI output | `502 Bad Gateway` | Backend logs/maps error safely without exposing stack traces (`AI_TIMEOUT` or `UPSTREAM_AI_ERROR`). |
 | Unexpected server exception | `500 Internal Server Error` | Returns generic error message; stack traces are never exposed to clients. |
 
 ---
 
 ## 7. Security and Environment Variables
 
-- **Backend-Only Secrets:** `GEMINI_API_KEY` is stored only in `backend/.env` (local) and Render environment variables (production). It is never prefixed with `NEXT_PUBLIC_` or sent to the browser.
+- **Backend-Only AI Configuration:** `OLLAMA_BASE_URL`, `OLLAMA_MODEL`, and `OLLAMA_TIMEOUT` are stored only in `backend/.env` (local) and backend deployment environment variables. They are never prefixed with `NEXT_PUBLIC_` or sent to the browser.
 - **Git Hygiene:** `.gitignore` excludes all `.env` and `.env*.local` files. Only `.env.example` files with placeholder values are committed.
 - **CORS:** Configured in `backend/app/main.py` using `ALLOWED_ORIGINS` (e.g., `http://localhost:3000` locally, Vercel domain in production).
 - **Stateless Privacy:** Requests are processed in memory and not persisted to any database in the MVP.
@@ -107,11 +107,12 @@ Because LLMs can hallucinate quotes or promote assumptions into facts, BriefRead
 - **Frontend -> Vercel:**
   - Root directory: `frontend`
   - Environment variable: `NEXT_PUBLIC_API_BASE_URL` pointing to the Render backend URL.
-- **Backend -> Render:**
+- **Backend -> Render (or compatible container host):**
   - Root directory: `backend`
   - Start command: `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
   - Health check path: `/health`
-  - Environment variables: `APP_ENV=production`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `ALLOWED_ORIGINS`.
+  - Environment variables: `APP_ENV=production`, `OLLAMA_BASE_URL`, `OLLAMA_MODEL=qwen3:8b`, `OLLAMA_TIMEOUT=120`, `ALLOWED_ORIGINS`.
+  - **Important Deployment Note:** Local Ollama (`http://localhost:11434`) is only reachable on the developer's machine. Public cloud deployment requires either a hosted Ollama instance accessible to the deployed backend over HTTPS or a compatible hosted Qwen inference service.
 
 ---
 

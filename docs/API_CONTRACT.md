@@ -7,10 +7,10 @@ The Pydantic source of truth is [backend/app/schemas/analysis.py](../backend/app
 
 ## Endpoints Overview
 
-| Method | Path | Purpose | Phase 0 Status |
+| Method | Path | Purpose | Status |
 | --- | --- | --- | --- |
-| `GET` | `/health` | Service health check (local & Render) | Active (`{"status": "ok", "phase": "0"}`) |
-| `POST` | `/api/analyze` | Analyze raw project request into structured brief | Placeholder (`501 Not Implemented`) |
+| `GET` | `/health` | Service health check (local & deployment) | Active (`{"status": "ok"}`) |
+| `POST` | `/api/analyze` | Analyze raw project request into structured brief | Active (Qwen 3 8B via Ollama) |
 
 ---
 
@@ -221,6 +221,6 @@ Application errors (`400`, `502`, `500`) follow `ErrorResponse`:
 | Status | Cause | Example Response |
 | --- | --- | --- |
 | `400 Bad Request` | Business-rule input error | `{"detail": "Request text is too short to analyze.", "error_code": "INVALID_INPUT"}` |
-| `501 Not Implemented` | Phase 0 placeholder before AI integration (`HTTPException`) | `{"detail": "POST /api/analyze is not implemented yet (Phase 0 foundation)."}` |
+| `503 Service Unavailable` | Local Ollama unavailable or `qwen3:8b` model not installed | `{"detail": "Local Ollama service is unavailable. Ensure Ollama is running.", "error_code": "AI_SERVICE_UNAVAILABLE"}` |
 | `502 Bad Gateway` | Upstream AI failure or unvalidated AI output | `{"detail": "AI analysis service returned an invalid response.", "error_code": "UPSTREAM_AI_ERROR"}` |
 | `500 Internal Server Error` | Unhandled backend exception | `{"detail": "An unexpected error occurred.", "error_code": "INTERNAL_ERROR"}` |

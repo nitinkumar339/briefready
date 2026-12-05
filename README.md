@@ -4,8 +4,7 @@
 
 BriefReady is a web application for freelancers and small teams that converts raw, vague project requests (from chat, email, or notes) into structured, evidence-based project briefs.
 
-> **Current Status:** Phase 0 — Architecture and Repository Foundation.
-> Core AI analysis and full UI are intentionally not implemented yet.
+> **Current Status:** Backend Qwen 3 8B (Ollama) integration and deterministic evidence validation are implemented. Full frontend UI is scheduled for Phase 1.
 
 ## Core Principles
 
@@ -17,7 +16,7 @@ BriefReady is a web application for freelancers and small teams that converts ra
 
 - **Frontend:** Next.js 16, React, TypeScript, Tailwind CSS (Target: Vercel)
 - **Backend:** Python, FastAPI, Pydantic (Target: Render)
-- **AI:** Gemini API (backend-only)
+- **AI:** Qwen 3 8B (`qwen3:8b`) running locally via Ollama (backend-only)
 
 ## Repository Structure
 
@@ -37,7 +36,7 @@ briefready/
 │   │   ├── api/              # Route handlers (/health, /api/analyze)
 │   │   ├── core/             # Environment config & CORS
 │   │   ├── schemas/          # Pydantic request/response models
-│   │   ├── services/         # Gemini client, analyzer, evidence validator
+│   │   ├── services/         # Qwen client (Ollama), analyzer, evidence validator
 │   │   └── main.py           # FastAPI entry point
 │   ├── tests/                # Backend test suite
 │   ├── .env.example
