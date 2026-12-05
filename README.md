@@ -1,5 +1,7 @@
 # BriefReady
 
+**Team:** ChakraView
+
 BriefReady is a web application for freelancers and small teams that converts raw, vague project requests (from chat, email, or notes) into structured, evidence-based project briefs.
 
 > **Current Status:** Phase 0 — Architecture and Repository Foundation.

@@ -1,7 +1,7 @@
 # BriefReady API Contract
 
 This document defines the HTTP contract between the Next.js frontend and the FastAPI backend.
-The Pydantic source of truth is [analysis.py](file:///a:/briefready/backend/app/schemas/analysis.py) and the TypeScript mirror is [analysis.ts](file:///a:/briefready/frontend/src/types/analysis.ts).
+The Pydantic source of truth is [backend/app/schemas/analysis.py](../backend/app/schemas/analysis.py) and the TypeScript mirror is [frontend/src/types/analysis.ts](../frontend/src/types/analysis.ts).
 
 ---
 
@@ -184,7 +184,32 @@ Analyzes a raw client project request and returns classified requirements, clien
 
 ### Error Responses
 
-All non-validation errors follow `ErrorResponse`:
+#### Validation Errors (`422 Unprocessable Entity`)
+
+FastAPI and Pydantic v2 automatically validate incoming JSON against `AnalyzeRequest` and return a `detail` array (not `ErrorResponse`) when a field is missing, empty, whitespace-only, or exceeds 20,000 characters.
+
+- **Whitespace-only `project_request` (e.g., `{"project_request": "   "}`):**
+```json
+{
+  "detail": [
+    {
+      "type": "value_error",
+      "loc": ["body", "project_request"],
+      "msg": "Value error, project_request must not be empty or whitespace only.",
+      "input": "   ",
+      "ctx": {
+        "error": {}
+      }
+    }
+  ]
+}
+```
+- **Empty string `project_request` (`""`):** triggers Pydantic's `min_length=1` constraint with `"type": "string_too_short"`.
+- **Missing `project_request` field:** triggers `"type": "missing"`.
+
+#### Application & Upstream Errors
+
+Application errors (`400`, `502`, `500`) follow `ErrorResponse`:
 
 ```json
 {
@@ -196,7 +221,6 @@ All non-validation errors follow `ErrorResponse`:
 | Status | Cause | Example Response |
 | --- | --- | --- |
 | `400 Bad Request` | Business-rule input error | `{"detail": "Request text is too short to analyze.", "error_code": "INVALID_INPUT"}` |
-| `422 Unprocessable Entity` | Missing or invalid JSON field (FastAPI/Pydantic) | `{"detail": [{"loc": ["body", "project_request"], "msg": "project_request must not be empty or whitespace only.", "type": "value_error"}]}` |
-| `501 Not Implemented` | Phase 0 placeholder before AI integration | `{"detail": "POST /api/analyze is not implemented yet (Phase 0 foundation)."}` |
+| `501 Not Implemented` | Phase 0 placeholder before AI integration (`HTTPException`) | `{"detail": "POST /api/analyze is not implemented yet (Phase 0 foundation)."}` |
 | `502 Bad Gateway` | Upstream AI failure or unvalidated AI output | `{"detail": "AI analysis service returned an invalid response.", "error_code": "UPSTREAM_AI_ERROR"}` |
 | `500 Internal Server Error` | Unhandled backend exception | `{"detail": "An unexpected error occurred.", "error_code": "INTERNAL_ERROR"}` |
