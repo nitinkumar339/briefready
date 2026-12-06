@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Question } from "@/types/analysis";
 
 interface QuestionsPanelProps {
@@ -11,6 +11,12 @@ interface QuestionsPanelProps {
   isLoading: boolean;
 }
 
+const PRIORITY_STYLES: Record<string, string> = {
+  Blocker: "border-rose-400/25 bg-rose-500/10 text-rose-300",
+  Important: "border-sky-400/25 bg-sky-500/10 text-sky-300",
+  Optional: "border-white/10 bg-white/[0.05] text-[#B9B3B0]",
+};
+
 export function QuestionsPanel({
   questions,
   clientAnswers,
@@ -18,69 +24,150 @@ export function QuestionsPanel({
   onRerunAnalysis,
   isLoading,
 }: QuestionsPanelProps) {
-  const [copied, setCopied] = useState(false);
+  const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "error">(
+    "idle"
+  );
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const handleCopyQuestions = async () => {
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+
     const text = questions
       .map((q, i) => `${i + 1}. [${q.priority}] (${q.parameter_id}) ${q.text}`)
       .join("\n");
-    await navigator.clipboard.writeText(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+
+    let resetDelayMs = 2000;
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error("Clipboard unavailable");
+      }
+      await navigator.clipboard.writeText(text);
+      setCopyStatus("copied");
+    } catch {
+      setCopyStatus("error");
+      resetDelayMs = 5000;
+    }
+
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopyStatus("idle");
+      copyTimerRef.current = null;
+    }, resetDelayMs);
   };
 
   return (
-    <section className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+    <section aria-labelledby="questions-heading" className="space-y-4">
+      <div className="flex flex-wrap items-end justify-between gap-3 border-b border-white/[0.08] pb-3">
         <div>
-          <h2 className="text-base font-semibold text-slate-900">
+          <h2
+            id="questions-heading"
+            className="font-serif text-2xl leading-tight tracking-[-0.01em] text-[#FFFFFF]"
+          >
             Client Clarification Questions
           </h2>
-          <p className="text-xs text-slate-500">
-            Copy questions to ask your client, or paste client answers below to re-run validation.
+          <p className="mt-1 text-xs leading-relaxed text-[#B9B3B0]">
+            Copy questions to ask your client, or paste client answers below to
+            re-run validation.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={handleCopyQuestions}
-          disabled={questions.length === 0}
-          className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-        >
-          {copied ? "Copied!" : "Copy Questions"}
-        </button>
+
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={handleCopyQuestions}
+            disabled={questions.length === 0}
+            className={`text-xs font-medium underline underline-offset-4 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FF6A1A] disabled:cursor-not-allowed disabled:opacity-40 ${
+              copyStatus === "error"
+                ? "text-rose-300 decoration-rose-300/60"
+                : copyStatus === "copied"
+                  ? "text-[#FF6A1A] decoration-[#FF6A1A]"
+                  : "text-[#B9B3B0] decoration-white/25 hover:text-[#FF6A1A] hover:decoration-[#FF6A1A]"
+            }`}
+          >
+            {copyStatus === "copied"
+              ? "Copied!"
+              : copyStatus === "error"
+                ? "Copy failed"
+                : "Copy Questions"}
+          </button>
+
+          <span role="status" aria-live="polite" className="sr-only">
+            {copyStatus === "copied"
+              ? "Clarification questions copied to clipboard."
+              : copyStatus === "error"
+                ? "Failed to copy clarification questions to clipboard."
+                : ""}
+          </span>
+        </div>
       </div>
 
+      {copyStatus === "error" && (
+        <p className="text-xs text-rose-300">
+          Clipboard access failed. Select and copy the questions manually.
+        </p>
+      )}
+
       {questions.length === 0 ? (
-        <p className="mt-3 text-xs text-slate-500">No open clarification questions.</p>
+        <p className="pt-1 text-xs text-[#B9B3B0]/70">
+          No open clarification questions.
+        </p>
       ) : (
-        <div className="mt-4 space-y-3">
-          {questions.map((q, idx) => (
-            <div key={`${q.parameter_id}-${idx}`} className="rounded-md border border-slate-200 p-3">
-              <div className="flex items-center gap-2">
-                <span className="rounded bg-slate-900 px-2 py-0.5 text-[11px] font-medium text-white">
-                  {q.priority}
-                </span>
-                <span className="font-mono text-[11px] text-slate-500">{q.parameter_id}</span>
+        <div className="divide-y divide-white/[0.08]">
+          {questions.map((q, idx) => {
+            const inputId = `clarification-answer-${q.parameter_id}-${idx}`;
+            return (
+              <div
+                key={`${q.parameter_id}-${idx}`}
+                className="min-w-0 py-4 first:pt-2 last:pb-2"
+              >
+                <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+                  <span
+                    className={`rounded border px-2 py-0.5 font-mono text-[10px] font-medium uppercase tracking-[0.06em] ${PRIORITY_STYLES[q.priority] ?? PRIORITY_STYLES.Optional}`}
+                  >
+                    {q.priority}
+                  </span>
+                  <span className="font-mono text-[11px] text-[#B9B3B0]/75 wrap-anywhere">
+                    {q.parameter_id}
+                  </span>
+                </div>
+
+                <label
+                  htmlFor={inputId}
+                  className="mt-2 block cursor-pointer text-sm leading-relaxed text-[#FFFFFF] wrap-anywhere"
+                >
+                  {q.text}
+                </label>
+
+                <input
+                  id={inputId}
+                  type="text"
+                  value={clientAnswers[q.parameter_id] ?? ""}
+                  onChange={(e) => onAnswerChange(q.parameter_id, e.target.value)}
+                  placeholder="Paste client's answer here to re-run analysis..."
+                  className="mt-2 w-full rounded-xs border-0 border-b border-white/[0.14] bg-transparent py-1.5 text-xs text-[#FFFFFF] placeholder:text-[#78726E] outline-none transition-colors focus:border-[#E5531B] focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FF6A1A]"
+                />
               </div>
-              <p className="mt-1.5 text-sm text-slate-900">{q.text}</p>
-              <input
-                type="text"
-                value={clientAnswers[q.parameter_id] ?? ""}
-                onChange={(e) => onAnswerChange(q.parameter_id, e.target.value)}
-                placeholder="Paste client's answer here to re-run analysis..."
-                className="mt-2 w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs text-slate-800 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none"
-              />
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
-      <div className="mt-4 flex justify-end">
+      <div className="border-t border-white/[0.08] pt-5 flex justify-end">
         <button
           type="button"
           onClick={onRerunAnalysis}
           disabled={isLoading}
-          className="rounded-md bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+          className="rounded-full bg-[#E5531B] px-5 py-2.5 text-xs font-medium text-white shadow-[0_6px_18px_rgba(229,83,27,0.24)] transition-all hover:bg-[#FF6A1A] hover:shadow-[0_8px_22px_rgba(255,106,26,0.32)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FF6A1A] disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
         >
           {isLoading ? "Re-analyzing..." : "Re-run Analysis with Client Answers"}
         </button>

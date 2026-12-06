@@ -51,7 +51,7 @@ export function HeroSection() {
           <div className="hero-reveal hero-delay-4 mt-10 flex flex-wrap items-center gap-3.5">
             <TransitionLink
               href="/workspace"
-              className="btn-ember-gradient inline-flex items-center gap-3.5 rounded-lg px-6 py-3.5 text-sm font-semibold text-white sm:text-[15px]"
+              className="btn-ember-gradient inline-flex items-center gap-3.5 rounded-lg px-6 py-3.5 text-sm font-semibold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FF6A1A] sm:text-[15px]"
             >
               <span>Start Your Brief</span>
               <span aria-hidden="true" className="h-4 w-px bg-white/35" />
@@ -73,7 +73,7 @@ export function HeroSection() {
 
             <a
               href="#story"
-              className="inline-flex items-center gap-2.5 rounded-lg border border-white/15 bg-white/[0.04] px-5 py-3.5 text-sm font-medium text-[#f3f1ee] transition-colors duration-200 hover:border-white/30 hover:bg-white/[0.08]"
+              className="inline-flex items-center gap-2.5 rounded-lg border border-white/15 bg-white/[0.04] px-5 py-3.5 text-sm font-medium text-[#f3f1ee] transition-colors duration-200 hover:border-white/30 hover:bg-white/[0.08] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FF6A1A]"
             >
               <span>See the transformation</span>
             </a>
@@ -85,7 +85,7 @@ export function HeroSection() {
       <a
         href="#story"
         aria-label="Scroll to product story"
-        className="absolute bottom-7 left-6 z-10 inline-flex items-center gap-3 text-xs font-mono uppercase tracking-[0.18em] text-[#9a9896] transition-colors hover:text-[#f3f1ee] sm:left-10 lg:left-14"
+        className="absolute bottom-7 left-6 z-10 inline-flex items-center gap-3 rounded-sm text-xs font-mono uppercase tracking-[0.18em] text-[#9a9896] transition-colors hover:text-[#f3f1ee] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#FF6A1A] sm:left-10 lg:left-14"
       >
         <span
           aria-hidden="true"

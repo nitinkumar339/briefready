@@ -43,7 +43,7 @@ export function ClosingCtaSection() {
         <div className="mt-10 flex flex-wrap items-center justify-center gap-4">
           <TransitionLink
             href="/workspace"
-            className="btn-ember-gradient inline-flex items-center gap-3.5 rounded-lg px-7 py-4 text-sm font-semibold text-white sm:text-base"
+            className="btn-ember-gradient inline-flex items-center gap-3.5 rounded-lg px-7 py-4 text-sm font-semibold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FF6A1A] sm:text-base"
           >
             <span>Start Your Brief</span>
             <span aria-hidden="true" className="h-4 w-px bg-white/35" />
@@ -66,7 +66,7 @@ export function ClosingCtaSection() {
           <TransitionLink
             href="/workspace"
             onBeforeNavigate={loadSampleRequest}
-            className="inline-flex items-center gap-2 rounded-lg border border-white/15 bg-white/[0.04] px-6 py-4 text-sm font-medium text-[#f3f1ee] transition-colors hover:border-white/30 hover:bg-white/[0.08]"
+            className="inline-flex items-center gap-2 rounded-lg border border-white/15 bg-white/[0.04] px-6 py-4 text-sm font-medium text-[#f3f1ee] transition-colors hover:border-white/30 hover:bg-white/[0.08] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FF6A1A]"
           >
             <span>Try with Sample Request</span>
           </TransitionLink>
@@ -79,18 +79,21 @@ export function ClosingCtaSection() {
           Evidence-first project brief generator · Team ChakraView
         </p>
         <div className="flex items-center gap-6">
-          <a href="#story" className="transition-colors hover:text-[#f3f1ee]">
+          <a
+            href="#story"
+            className="rounded-sm transition-colors hover:text-[#f3f1ee] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#FF6A1A]"
+          >
             Transformation
           </a>
           <a
             href="#how-it-works"
-            className="transition-colors hover:text-[#f3f1ee]"
+            className="rounded-sm transition-colors hover:text-[#f3f1ee] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#FF6A1A]"
           >
             How It Works
           </a>
           <TransitionLink
             href="/workspace"
-            className="transition-colors hover:text-[#ffb27a]"
+            className="rounded-sm transition-colors hover:text-[#ffb27a] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#FF6A1A]"
           >
             Workspace
           </TransitionLink>

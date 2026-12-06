@@ -7,12 +7,12 @@
 
   --color-obsidian: #0b0a0d;
   --color-obsidian-card: #141318;
-  --color-alabaster: #f7f5f2;
   --color-ember-soft: #ffb27a;
   --color-ember: #ff6a1a;
+  --color-ember-accent: #e5531b;
   --color-ember-deep: #ff2e7e;
-  --color-ink-light: #f3f1ee;
-  --color-ink-muted: #9a9896;
+  --color-ink-light: #ffffff;
+  --color-ink-muted: #b9b3b0;
 }
 
 html {
@@ -258,11 +258,50 @@ html {
   animation: curtainOpen 0.38s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+/* Workspace loading sweep & calm section entrance */
+@keyframes workspaceProgressSweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+@keyframes workspaceFadeIn {
+  0% {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.workspace-progress-bar {
+  width: 38%;
+  animation: workspaceProgressSweep 1.65s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.workspace-enter {
+  animation: workspaceFadeIn 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
 /* Landing page cursor trail canvas guardrails */
 @media (hover: hover) and (pointer: fine) {
   html.has-navigate-cursor,
   html.has-navigate-cursor * {
     cursor: none !important;
+  }
+
+  html.has-navigate-cursor input,
+  html.has-navigate-cursor textarea {
+    cursor: text !important;
+  }
+
+  html.has-navigate-cursor select {
+    cursor: auto !important;
   }
 }
 
@@ -288,12 +327,18 @@ html {
 
   .hero-reveal,
   .scroll-cue-bar,
+  .workspace-progress-bar,
+  .workspace-enter,
   .curtain-overlay[data-phase="closing"],
   .curtain-overlay[data-phase="opening"] {
     animation: none !important;
     opacity: 1 !important;
     transform: none !important;
     filter: none !important;
+  }
+
+  .workspace-progress-bar {
+    width: 100% !important;
   }
 
   .reveal-up,

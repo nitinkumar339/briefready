@@ -38,7 +38,7 @@ export function Navbar() {
       <div className="mx-auto flex h-[76px] max-w-7xl items-center justify-between gap-3 px-5 sm:px-10 lg:px-14">
         <a
           href="#top"
-          className="group inline-flex shrink-0 items-center gap-2.5 text-[#f3f1ee] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#ff6a1a]"
+          className="group inline-flex shrink-0 items-center gap-2.5 rounded-sm text-[#f3f1ee] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#FF6A1A]"
         >
           <span
             aria-hidden="true"
@@ -74,19 +74,19 @@ export function Navbar() {
         >
           <a
             href="#story"
-            className="nav-link text-sm font-medium text-[#f3f1ee]/90 transition-opacity duration-200 hover:text-white"
+            className="nav-link rounded-sm text-sm font-medium text-[#f3f1ee]/90 transition-opacity duration-200 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#FF6A1A]"
           >
             Transformation
           </a>
           <a
             href="#how-it-works"
-            className="nav-link text-sm font-medium text-[#f3f1ee]/90 transition-opacity duration-200 hover:text-white"
+            className="nav-link rounded-sm text-sm font-medium text-[#f3f1ee]/90 transition-opacity duration-200 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#FF6A1A]"
           >
             How It Works
           </a>
           <TransitionLink
             href="/workspace"
-            className="nav-link text-sm font-medium text-[#f3f1ee]/90 transition-opacity duration-200 hover:text-white"
+            className="nav-link rounded-sm text-sm font-medium text-[#f3f1ee]/90 transition-opacity duration-200 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#FF6A1A]"
           >
             Workspace
           </TransitionLink>
@@ -95,7 +95,7 @@ export function Navbar() {
         <div className="flex shrink-0 items-center gap-2 sm:gap-3">
           <TransitionLink
             href="/workspace"
-            className="btn-ember-gradient inline-flex items-center gap-2.5 rounded-lg px-3.5 py-2 text-xs font-semibold text-white sm:gap-3 sm:px-4 sm:py-2.5 sm:text-sm"
+            className="btn-ember-gradient inline-flex items-center gap-2.5 rounded-lg px-3.5 py-2 text-xs font-semibold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FF6A1A] sm:gap-3 sm:px-4 sm:py-2.5 sm:text-sm"
           >
             <span>Start Your Brief</span>
             <span aria-hidden="true" className="h-4 w-px bg-white/35" />
@@ -121,7 +121,7 @@ export function Navbar() {
             aria-controls="mobile-nav-drawer"
             aria-label={menuOpen ? "Close navigation menu" : "Open navigation menu"}
             onClick={() => setMenuOpen((prev) => !prev)}
-            className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/15 bg-white/[0.06] text-[#f3f1ee] md:hidden"
+            className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/15 bg-white/[0.06] text-[#f3f1ee] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FF6A1A] md:hidden"
           >
             <svg viewBox="0 0 18 18" fill="none" className="h-4 w-4">
               {menuOpen ? (
@@ -153,21 +153,21 @@ export function Navbar() {
             <a
               href="#story"
               onClick={() => setMenuOpen(false)}
-              className="text-base font-medium text-[#f3f1ee]"
+              className="rounded-sm text-base font-medium text-[#f3f1ee] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#FF6A1A]"
             >
               Transformation
             </a>
             <a
               href="#how-it-works"
               onClick={() => setMenuOpen(false)}
-              className="text-base font-medium text-[#f3f1ee]"
+              className="rounded-sm text-base font-medium text-[#f3f1ee] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#FF6A1A]"
             >
               How It Works
             </a>
             <TransitionLink
               href="/workspace"
               onClick={() => setMenuOpen(false)}
-              className="text-base font-medium text-[#ffb27a]"
+              className="rounded-sm text-base font-medium text-[#ffb27a] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#FF6A1A]"
             >
               Open Workspace
             </TransitionLink>
