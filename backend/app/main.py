@@ -30,7 +30,7 @@ def validate_startup_state() -> None:
     for filename in _REQUIRED_KB_FILES:
         try:
             load_kb_file(filename)
-        except (FileNotFoundError, json.JSONDecodeError, OSError) as exc:
+        except (FileNotFoundError, json.JSONDecodeError, ValueError, OSError) as exc:
             raise RuntimeError(
                 f"Required knowledge-base file '{filename}' could not be loaded."
             ) from exc

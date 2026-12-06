@@ -83,6 +83,7 @@ async def analyze_endpoint(payload: AnalyzeRequest) -> AnalysisResult | JSONResp
         return await analyze_project_request(
             text=payload.text,
             client_answers=payload.client_answers,
+            previous_findings=payload.previous_findings,
         )
     except LLMClientError as exc:
         for exc_type, status_code, error_code, detail in _LLM_ERROR_RESPONSES:

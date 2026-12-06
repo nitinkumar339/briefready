@@ -16,7 +16,17 @@ from app.pipeline.classifier import ClassificationOutput
 from app.pipeline.extractor import ExtractedStatement, ExtractionOutput
 from app.pipeline.question_generator import QuestionGeneratorOutput
 from app.pipeline.status_labeler import LabeledFindingDraft, StatusLabelerOutput
-from app.schemas.analysis import DRAFT_NOTICE, Finding, ProjectBrief, Question, TO_BE_CONFIRMED
+from app.schemas.analysis import (
+    ClientAnswer,
+    DRAFT_NOTICE,
+    Evidence,
+    Finding,
+    ProjectBrief,
+    Question,
+    ResolutionEvent,
+    ResolutionMetadata,
+    TO_BE_CONFIRMED,
+)
 from app.services import analysis_service
 from app.services.llm_client import (
     LLMInvalidResponseError,
@@ -34,8 +44,10 @@ class _FakeLLMClient:
     def __init__(self, fail_status_labeler: bool = False) -> None:
         self.fail_status_labeler = fail_status_labeler
         self.status_attempts = 0
+        self.prompts_seen: list[tuple[str, str]] = []
 
     async def generate_json(self, prompt: str, schema, system_prompt: str = ""):
+        self.prompts_seen.append((schema.__name__, prompt))
         if schema is ClassificationOutput:
             return ClassificationOutput(
                 domain="Software & Technology",
@@ -45,63 +57,117 @@ class _FakeLLMClient:
             )
 
         if schema is ExtractionOutput:
-            statements = [
-                ExtractedStatement(
-                    parameter_id="website_type",
-                    quote="e-commerce website",
-                    summary="Client wants an e-commerce website.",
-                ),
-                ExtractedStatement(
-                    parameter_id="payment_gateway",
-                    quote="online payments",
-                    summary="Needs online payments.",
-                ),
-            ]
-            if "timeline:" in prompt.lower():
-                statements.append(
-                    ExtractedStatement(
-                        parameter_id="timeline",
-                        quote="Launch in 6 weeks",
-                        summary="Client answered 6 weeks.",
-                    )
+            if "Launch in 6 weeks" in prompt:
+                return ExtractionOutput(
+                    statements=[
+                        ExtractedStatement(
+                            parameter_id="timeline",
+                            quote="Launch in 6 weeks",
+                            summary="Client answered 6 weeks.",
+                        )
+                    ]
                 )
-            return ExtractionOutput(statements=statements)
+            if "Contact form" in prompt:
+                return ExtractionOutput(
+                    statements=[
+                        ExtractedStatement(
+                            parameter_id="features",
+                            quote="Contact form",
+                            summary="Needs contact form.",
+                        )
+                    ]
+                )
+            if "Blog section" in prompt:
+                return ExtractionOutput(
+                    statements=[
+                        ExtractedStatement(
+                            parameter_id="features",
+                            quote="Blog section",
+                            summary="Needs blog section.",
+                        )
+                    ]
+                )
+
+            return ExtractionOutput(
+                statements=[
+                    ExtractedStatement(
+                        parameter_id="website_type",
+                        quote="e-commerce website",
+                        summary="Client wants an e-commerce website.",
+                    ),
+                    ExtractedStatement(
+                        parameter_id="payment_gateway",
+                        quote="online payments",
+                        summary="Needs online payments.",
+                    ),
+                ]
+            )
 
         if schema is StatusLabelerOutput:
             self.status_attempts += 1
             if self.fail_status_labeler:
                 raise LLMInvalidResponseError("Malformed status labeler output.")
 
-            findings = [
-                LabeledFindingDraft(
-                    parameter_id="website_type",
-                    label="Website Type",
-                    status="Confirmed",
-                    quote="e-commerce website",
-                    reason="Explicitly requested.",
-                    priority="Blocker",
-                ),
-                LabeledFindingDraft(
-                    parameter_id="payment_gateway",
-                    label="Payment Gateway",
-                    status="Unclear",
-                    quote="online payments",
-                    reason="Payment provider not specified.",
-                    priority="Important",
-                ),
-            ]
-            if "timeline:" in prompt.lower():
-                findings.append(
-                    LabeledFindingDraft(
-                        parameter_id="timeline",
-                        label="Timeline",
-                        status="Confirmed",
-                        quote="Launch in 6 weeks",
-                        reason="Confirmed via client clarification.",
-                        priority="Blocker",
-                    )
+            if "Launch in 6 weeks" in prompt:
+                return StatusLabelerOutput(
+                    findings=[
+                        LabeledFindingDraft(
+                            parameter_id="timeline",
+                            label="Timeline",
+                            status="Confirmed",
+                            quote="Launch in 6 weeks",
+                            reason="Confirmed via client clarification.",
+                            priority="Blocker",
+                        )
+                    ]
                 )
-            return StatusLabelerOutput(findings=findings)
+            if "Contact form" in prompt:
+                return StatusLabelerOutput(
+                    findings=[
+                        LabeledFindingDraft(
+                            parameter_id="features",
+                            label="Features",
+                            status="Confirmed",
+                            quote="Contact form",
+                            reason="Feature clarified.",
+                            priority="Blocker",
+                        )
+                    ]
+                )
+            if "Blog section" in prompt:
+                return StatusLabelerOutput(
+                    findings=[
+                        LabeledFindingDraft(
+                            parameter_id="features",
+                            label="Features",
+                            status="Confirmed",
+                            quote="Blog section",
+                            reason="Feature clarified.",
+                            priority="Blocker",
+                        )
+                    ]
+                )
+
+            return StatusLabelerOutput(
+                findings=[
+                    LabeledFindingDraft(
+                        parameter_id="website_type",
+                        label="Website Type",
+                        status="Confirmed",
+                        quote="e-commerce website",
+                        reason="Explicitly requested.",
+                        priority="Blocker",
+                    ),
+                    LabeledFindingDraft(
+                        parameter_id="payment_gateway",
+                        label="Payment Gateway",
+                        status="Unclear",
+                        quote="online payments",
+                        reason="Payment provider not specified.",
+                        priority="Important",
+                    ),
+                ]
+            )
 
         if schema is QuestionGeneratorOutput:
             return QuestionGeneratorOutput(
@@ -126,10 +192,12 @@ def test_complete_seven_stage_workflow_and_client_answers(monkeypatch) -> None:
     fake_client = _FakeLLMClient()
     monkeypatch.setattr(analysis_service, "LLMClient", lambda: fake_client)
 
-    # First pass without client answers
+    original_text = "I need an e-commerce website with online payments."
+
+    # First pass without client answers or previous findings
     resp1 = client.post(
         "/api/analyze",
-        json={"text": "I need an e-commerce website with online payments."},
+        json={"text": original_text, "client_answers": [], "previous_findings": []},
     )
     assert resp1.status_code == 200
     data1 = resp1.json()
@@ -140,18 +208,67 @@ def test_complete_seven_stage_workflow_and_client_answers(monkeypatch) -> None:
     assert data1["brief"]["timeline"] == TO_BE_CONFIRMED
     assert data1["brief"]["budget"] == TO_BE_CONFIRMED
 
-    # Re-analysis with client_answers
+    # Re-analysis with structured client_answers and previous_findings
+    fake_client.prompts_seen.clear()
     resp2 = client.post(
         "/api/analyze",
         json={
-            "text": "I need an e-commerce website with online payments.",
-            "client_answers": {"timeline": "Launch in 6 weeks"},
+            "text": original_text,
+            "client_answers": [
+                {
+                    "answer_id": "ans_tl_1",
+                    "parameter_id": "timeline",
+                    "text": "Target: Launch in 6 weeks.",
+                },
+                {
+                    "answer_id": "ans_feat_1",
+                    "parameter_id": "features",
+                    "text": "Contact form on home page.",
+                },
+                {
+                    "answer_id": "ans_feat_2",
+                    "parameter_id": "features",
+                    "text": "Blog section for updates.",
+                },
+            ],
+            "previous_findings": data1["findings"],
         },
     )
     assert resp2.status_code == 200
     data2 = resp2.json()
     assert data2["brief"]["timeline"] == "Launch in 6 weeks"
+    assert data2["brief"]["features"] == ["Contact form", "Blog section"]
     assert data2["brief"]["budget"] == TO_BE_CONFIRMED
+
+    # Confirm original request text was never concatenated with client answers
+    classifier_prompts = [p for name, p in fake_client.prompts_seen if name == "ClassificationOutput"]
+    assert len(classifier_prompts) == 1
+    assert "Launch in 6 weeks" not in classifier_prompts[0]
+    assert "[Client Clarification Answers]" not in classifier_prompts[0]
+    assert all("[Client Clarification Answers]" not in p for _, p in fake_client.prompts_seen)
+
+    by_param = {f["parameter_id"]: f for f in data2["findings"]}
+    tl = by_param["timeline"]
+    assert tl["finding_id"] == "finding:timeline"
+    assert tl["status"] == "Confirmed"
+    assert tl["evidence"] == [
+        {
+            "source": "client_answer",
+            "source_id": "ans_tl_1",
+            "quote": "Launch in 6 weeks",
+            "quote_start": 8,
+            "quote_end": 25,
+        }
+    ]
+    assert tl["resolution"]["state"] == "resolved"
+    assert tl["resolution"]["history"][0]["source"] == "client_answer"
+    assert tl["resolution"]["history"][0]["source_id"] == "ans_tl_1"
+
+    feat = by_param["features"]
+    assert feat["finding_id"] == "finding:features"
+    assert len(feat["evidence"]) == 2
+    assert [e["source_id"] for e in feat["evidence"]] == ["ans_feat_1", "ans_feat_2"]
+    assert feat["resolution"]["state"] == "resolved"
 
 
 def test_status_labeler_retry_and_downgrade_to_unclear() -> None:
@@ -202,6 +319,28 @@ def test_api_validation_and_error_responses(monkeypatch) -> None:
     assert client.post("/api/analyze", json={"text": "   "}).status_code == 422
     # Over 5000 chars -> 422
     assert client.post("/api/analyze", json={"text": "a" * 5001}).status_code == 422
+    # Legacy dict client_answers -> 422
+    assert (
+        client.post(
+            "/api/analyze",
+            json={"text": "Need a website.", "client_answers": {"timeline": "6 weeks"}},
+        ).status_code
+        == 422
+    )
+    # Duplicate answer_id -> 422
+    assert (
+        client.post(
+            "/api/analyze",
+            json={
+                "text": "Need a website.",
+                "client_answers": [
+                    {"answer_id": "dup", "parameter_id": "timeline", "text": "6 weeks"},
+                    {"answer_id": "dup", "parameter_id": "budget", "text": "$2k"},
+                ],
+            },
+        ).status_code
+        == 422
+    )
 
     class _Unavailable:
         async def generate_json(self, *args, **kwargs):
@@ -365,10 +504,10 @@ def test_warnings_are_deduplicated_and_blank_entries_removed(monkeypatch) -> Non
             ["  Shared warning  ", ""],
         )
 
-    async def _fake_extract(text, specs, client):
+    async def _fake_extract(text, specs, client, **kwargs):
         return [], ["Shared warning", "   "]
 
-    async def _fake_label(text, statements, specs, client):
+    async def _fake_label(text, statements, specs, client, **kwargs):
         return [], ["Labeler warning", "Shared warning"]
 
     async def _fake_questions(findings, specs, client):
@@ -397,7 +536,13 @@ def test_original_request_offsets_preserved_with_client_answers() -> None:
     result = asyncio.run(
         analysis_service.analyze_project_request(
             text=raw_text,
-            client_answers={"timeline": "Launch in 6 weeks"},
+            client_answers=[
+                ClientAnswer(
+                    answer_id="ans_tl_1",
+                    parameter_id="timeline",
+                    text="Launch in 6 weeks",
+                )
+            ],
             llm_client=_FakeLLMClient(),
         )
     )
@@ -599,7 +744,12 @@ def test_error_responses_sanitize_internal_details_and_client_text(monkeypatch, 
     monkeypatch.setattr(analysis_service, "classify_request", _always_invalid)
     r_invalid = client.post(
         "/api/analyze",
-        json={"text": raw_request, "client_answers": {"timeline": secret_answer}},
+        json={
+            "text": raw_request,
+            "client_answers": [
+                {"answer_id": "ans_1", "parameter_id": "timeline", "text": secret_answer}
+            ],
+        },
     )
     assert r_invalid.status_code == 502
     body_invalid = r_invalid.json()
@@ -616,7 +766,12 @@ def test_error_responses_sanitize_internal_details_and_client_text(monkeypatch, 
     monkeypatch.setattr(analysis_service, "classify_request", _crash)
     r_500 = client.post(
         "/api/analyze",
-        json={"text": raw_request, "client_answers": {"timeline": secret_answer}},
+        json={
+            "text": raw_request,
+            "client_answers": [
+                {"answer_id": "ans_1", "parameter_id": "timeline", "text": secret_answer}
+            ],
+        },
     )
     assert r_500.status_code == 500
     body_500 = r_500.json()
@@ -703,10 +858,10 @@ def test_existing_422_validation_behavior_preserved() -> None:
 
 
 def test_knowledge_base_loads_independently_of_cwd(tmp_path, monkeypatch) -> None:
-    from app.knowledge_base import load_kb_file
+    from app.knowledge_base import clear_kb_cache, load_kb_file
 
     monkeypatch.chdir(tmp_path)
-    load_kb_file.cache_clear()
+    clear_kb_cache()
     domains = load_kb_file("domains.json")
     params = load_kb_file("website_parameters.json")
     assert len(domains.get("domains", [])) >= 1
@@ -766,3 +921,207 @@ def test_app_lifespan_starts_and_health_succeeds() -> None:
         resp = lifespan_client.get("/health")
         assert resp.status_code == 200
         assert resp.json() == {"status": "ok"}
+
+
+def test_task4_input_limits_from_settings_enforced(monkeypatch) -> None:
+    from app.schemas import analysis as analysis_schemas
+
+    monkeypatch.setattr(analysis_schemas.settings, "max_input_chars", 25)
+    too_long_dynamic = client.post("/api/analyze", json={"text": "x" * 26})
+    assert too_long_dynamic.status_code == 422
+
+    monkeypatch.setattr(analysis_schemas.settings, "max_input_chars", 5000)
+
+    # More than 20 answers -> 422
+    too_many = [
+        {"answer_id": f"ans_{i}", "parameter_id": "features", "text": "Feature"}
+        for i in range(21)
+    ]
+    assert (
+        client.post(
+            "/api/analyze",
+            json={"text": "Need a company website.", "client_answers": too_many},
+        ).status_code
+        == 422
+    )
+
+    # Answer exceeding 2,000 characters -> 422
+    assert (
+        client.post(
+            "/api/analyze",
+            json={
+                "text": "Need a company website.",
+                "client_answers": [
+                    {"answer_id": "ans_big", "parameter_id": "features", "text": "a" * 2001}
+                ],
+            },
+        ).status_code
+        == 422
+    )
+
+    # Combined answers exceeding 10,000 characters -> 422
+    combined_over = [
+        {"answer_id": f"ans_{i}", "parameter_id": "features", "text": "a" * 1800}
+        for i in range(6)
+    ]
+    assert (
+        client.post(
+            "/api/analyze",
+            json={"text": "Need a company website.", "client_answers": combined_over},
+        ).status_code
+        == 422
+    )
+
+    # Blank answer text -> 422
+    assert (
+        client.post(
+            "/api/analyze",
+            json={
+                "text": "Need a company website.",
+                "client_answers": [
+                    {"answer_id": "ans_blank", "parameter_id": "features", "text": "   "}
+                ],
+            },
+        ).status_code
+        == 422
+    )
+
+
+def test_brief_generator_uses_resolving_client_answer_for_resolved_conflict() -> None:
+    finding = Finding(
+        finding_id="conflict:no_login_vs_auth_required",
+        parameter_id="user_authentication",
+        label="User Authentication",
+        status="Confirmed",
+        evidence=[
+            Evidence(
+                source="client_answer",
+                source_id="ans_auth_1",
+                quote="Require customer login",
+                quote_start=0,
+                quote_end=22,
+            ),
+            Evidence(
+                source="original_request",
+                source_id="original_request",
+                quote="no login",
+                quote_start=10,
+                quote_end=18,
+            ),
+        ],
+        resolution=ResolutionMetadata(
+            state="resolved",
+            history=[
+                ResolutionEvent(
+                    previous_status="Conflict",
+                    new_status="Confirmed",
+                    source="client_answer",
+                    source_id="ans_auth_1",
+                    evidence_index=0,
+                    explanation="Resolved contradiction.",
+                )
+            ],
+        ),
+        quote="Require customer login",
+        quote_start=0,
+        quote_end=22,
+        reason="Clarified.",
+        priority="Important",
+        applicability="Applicable",
+    )
+    brief = generate_brief("Website", [finding])
+    assert brief.user_authentication == "Require customer login"
+
+
+def test_end_to_end_api_conflict_resolution_and_nlp_source_attribution(monkeypatch) -> None:
+    class _ConflictResolveLLM:
+        async def generate_json(self, prompt: str, schema, system_prompt: str = ""):
+            if schema is ClassificationOutput:
+                return ClassificationOutput(
+                    domain="Software & Technology",
+                    project_type="Website",
+                    confidence=0.95,
+                )
+            if schema is ExtractionOutput:
+                if "Require user accounts and user login" in prompt:
+                    return ExtractionOutput(
+                        statements=[
+                            ExtractedStatement(
+                                parameter_id="user_authentication",
+                                quote="Require user accounts and user login",
+                                summary="Client confirmed auth.",
+                            )
+                        ]
+                    )
+                return ExtractionOutput(
+                    statements=[
+                        ExtractedStatement(
+                            parameter_id="website_type",
+                            quote="e-commerce website",
+                            summary="E-commerce website.",
+                        )
+                    ]
+                )
+            if schema is StatusLabelerOutput:
+                if "Require user accounts and user login" in prompt:
+                    assert "conflict:no_login_vs_auth_required" in prompt
+                    return StatusLabelerOutput(
+                        findings=[
+                            LabeledFindingDraft(
+                                parameter_id="user_authentication",
+                                label="User Authentication",
+                                status="Confirmed",
+                                quote="Require user accounts and user login",
+                                reason="Clarified auth requirement.",
+                                priority="Important",
+                            )
+                        ]
+                    )
+                return StatusLabelerOutput(
+                    findings=[
+                        LabeledFindingDraft(
+                            parameter_id="website_type",
+                            label="Website Type",
+                            status="Confirmed",
+                            quote="e-commerce website",
+                            reason="Website type stated.",
+                            priority="Blocker",
+                        )
+                    ]
+                )
+            if schema is QuestionGeneratorOutput:
+                return QuestionGeneratorOutput(questions=[])
+            raise AssertionError(f"Unexpected schema {schema}")
+
+    monkeypatch.setattr(analysis_service, "LLMClient", lambda: _ConflictResolveLLM())
+    req_text = "We need an e-commerce website with no login, plus user login for members."
+
+    pass1 = client.post("/api/analyze", json={"text": req_text})
+    assert pass1.status_code == 200
+    d1 = pass1.json()
+    assert any(f["status"] == "Conflict" and f["finding_id"] == "conflict:no_login_vs_auth_required" for f in d1["findings"])
+    assert d1["brief"]["user_authentication"] == TO_BE_CONFIRMED
+
+    pass2 = client.post(
+        "/api/analyze",
+        json={
+            "text": req_text,
+            "client_answers": [
+                {
+                    "answer_id": "ans_auth_1",
+                    "parameter_id": "user_authentication",
+                    "text": "Require user accounts and user login for members.",
+                }
+            ],
+            "previous_findings": d1["findings"],
+        },
+    )
+    assert pass2.status_code == 200
+    d2 = pass2.json()
+    assert all(f["status"] != "Conflict" for f in d2["findings"])
+    auth = next(f for f in d2["findings"] if f["parameter_id"] == "user_authentication")
+    assert auth["status"] == "Confirmed"
+    assert auth["resolution"]["state"] == "resolved"
+    assert auth["evidence"][0]["source"] == "client_answer"
+    assert auth["evidence"][0]["source_id"] == "ans_auth_1"
+    assert d2["brief"]["user_authentication"] == "Require user accounts and user login"

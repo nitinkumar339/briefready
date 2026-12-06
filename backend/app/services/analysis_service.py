@@ -10,8 +10,8 @@ from app.pipeline.extractor import extract_statements
 from app.pipeline.parameter_selector import select_parameters
 from app.pipeline.question_generator import generate_questions
 from app.pipeline.status_labeler import label_statuses
-from app.pipeline.validator import validate_findings
-from app.schemas.analysis import AnalysisResult
+from app.pipeline.validator import find_quote_offsets, validate_findings
+from app.schemas.analysis import AnalysisResult, ClientAnswer, Evidence, Finding
 from app.services.llm_client import LLMClient
 
 logger = logging.getLogger(__name__)
@@ -22,51 +22,70 @@ _UNSUPPORTED_SCOPE_WARNING = (
 )
 
 
-def _merge_client_answers(original_text: str, client_answers: dict[str, str] | None) -> str:
-    """Build working text with client answers without mutating `original_text`."""
-    if not client_answers:
-        return original_text
-
-    non_empty = [
-        f"{param_id}: {answer.strip()}"
-        for param_id, answer in client_answers.items()
-        if answer and answer.strip()
-    ]
-    if not non_empty:
-        return original_text
-
-    clarifications = "\n".join(non_empty)
-    return f"{original_text.rstrip()}\n\n[Client Clarification Answers]\n{clarifications}"
-
-
 def _dedupe_warnings(raw_warnings: list[str]) -> list[str]:
     """Strip, drop blank entries, and deduplicate warnings while preserving order."""
     cleaned = [warning.strip() for warning in raw_warnings if warning and warning.strip()]
     return list(dict.fromkeys(cleaned))
 
 
+def _tag_source_evidence(
+    findings: list[Finding],
+    source_type: str,
+    source_id: str,
+    source_text: str,
+) -> list[Finding]:
+    """Ensure source-verified Evidence from the exact text that produced `findings`."""
+    tagged: list[Finding] = []
+    for finding in findings:
+        if finding.status in ("Confirmed", "Unclear") and not finding.evidence and finding.quote:
+            located = find_quote_offsets(finding.quote, source_text)
+            if located is not None:
+                matched, start, end = located
+                finding = finding.model_copy(
+                    update={
+                        "evidence": [
+                            Evidence(
+                                source=source_type,  # type: ignore[arg-type]
+                                source_id=source_id,
+                                quote=matched,
+                                quote_start=start,
+                                quote_end=end,
+                            )
+                        ],
+                        "quote": matched,
+                        "quote_start": start,
+                        "quote_end": end,
+                    }
+                )
+        tagged.append(finding)
+    return tagged
+
+
 async def analyze_project_request(
     text: str,
-    client_answers: dict[str, str] | None = None,
+    client_answers: list[ClientAnswer] | None = None,
+    previous_findings: list[Finding] | None = None,
     llm_client: LLMClient | None = None,
 ) -> AnalysisResult:
-    """Execute all seven stages in fixed sequential order."""
+    """Execute all seven stages in fixed sequential order with separated evidence sources."""
     if not text or not text.strip():
         raise ValueError("Project request text must not be empty.")
 
     original_text = text
     client = llm_client or LLMClient()
-    analysis_text = _merge_client_answers(original_text, client_answers)
+    answers = list(client_answers or [])
+    prev_findings = list(previous_findings or [])
     warnings: list[str] = []
 
     logger.info(
-        "Starting analysis pipeline (text_chars=%d, client_answers_count=%d)",
+        "Starting analysis pipeline (text_chars=%d, client_answers_count=%d, previous_findings_count=%d)",
         len(original_text),
-        len(client_answers or {}),
+        len(answers),
+        len(prev_findings),
     )
 
-    # Stage 1 — Classifier (LLM)
-    classification, stage1_warnings = await classify_request(analysis_text, client)
+    # Stage 1 — Classifier (LLM) on original request text only
+    classification, stage1_warnings = await classify_request(original_text, client)
     warnings.extend(stage1_warnings)
 
     # Stage 2 — Parameter Selector (Rules)
@@ -96,29 +115,83 @@ async def analyze_project_request(
             warnings=deduped_warnings,
         )
 
-    # Stage 3 — Extractor (LLM)
+    # Stage 3 — Extractor (LLM) on original request text
     statements, stage3_warnings = await extract_statements(
-        analysis_text,
+        original_text,
         parameter_specs,
         client,
+        source="original_request",
+        source_id="original_request",
     )
     warnings.extend(stage3_warnings)
 
-    # Stage 4 — Status Labeler (LLM)
-    raw_findings, stage4_warnings = await label_statuses(
-        analysis_text,
+    # Stage 4 — Status Labeler (LLM) on original request text
+    orig_raw_findings, stage4_warnings = await label_statuses(
+        original_text,
         statements,
         parameter_specs,
         client,
+        source="original_request",
+        source_id="original_request",
     )
     warnings.extend(stage4_warnings)
 
+    all_raw_findings = _tag_source_evidence(
+        orig_raw_findings,
+        source_type="original_request",
+        source_id="original_request",
+        source_text=original_text,
+    )
+
+    # Evaluate each structured ClientAnswer independently against its own exact text
+    spec_by_id = {spec.id: spec for spec in parameter_specs}
+    for ans in answers:
+        if not ans.text or not ans.text.strip():
+            continue
+        if ans.parameter_id not in spec_by_id:
+            warnings.append(
+                f"Ignored client_answer '{ans.answer_id}' for unknown parameter_id '{ans.parameter_id}'."
+            )
+            continue
+
+        ans_specs = [spec_by_id[ans.parameter_id]]
+        ans_statements, ans_s3_warnings = await extract_statements(
+            ans.text,
+            ans_specs,
+            client,
+            source="client_answer",
+            source_id=ans.answer_id,
+        )
+        warnings.extend(ans_s3_warnings)
+
+        ans_findings, ans_s4_warnings = await label_statuses(
+            ans.text,
+            ans_statements,
+            ans_specs,
+            client,
+            source="client_answer",
+            source_id=ans.answer_id,
+            previous_findings=prev_findings,
+        )
+        warnings.extend(ans_s4_warnings)
+
+        all_raw_findings.extend(
+            _tag_source_evidence(
+                ans_findings,
+                source_type="client_answer",
+                source_id=ans.answer_id,
+                source_text=ans.text,
+            )
+        )
+
     # Stage 5 — Validator (Ordinary Python)
     validated_findings, stage5_warnings = validate_findings(
-        analysis_text,
-        raw_findings,
+        original_text,
+        all_raw_findings,
         parameter_specs,
         warnings,
+        client_answers=answers,
+        previous_findings=prev_findings,
     )
     warnings = list(stage5_warnings)
 

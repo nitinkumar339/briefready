@@ -1,5 +1,5 @@
 {
-  "version": "1.0.0",
+  "version": "1.2.0",
   "vague_terms": [
     {
       "term": "modern",
@@ -14,7 +14,8 @@
       "definition": "Subjective usability goal without measurable user flows, accessibility targets, or UX criteria.",
       "trigger_condition": "appears_without_measurable_ux_criteria",
       "context_exceptions": [],
-      "related_parameter_id": "responsive_requirements",
+      "related_parameter_id": null,
+      "mapping_note": "General usability is not represented by a dedicated parameter in the current 16-parameter schema. Do not force-map this term to responsive_requirements. Ask for concrete user workflows or usability criteria.",
       "question_template": "What specific usability goals or user flows matter most for making the site 'user-friendly' (e.g., 2-step checkout, WCAG AA, mobile-first navigation)?"
     },
     {
@@ -22,8 +23,9 @@
       "definition": "Unquantified performance expectation without target metrics, load-time budgets, or traffic assumptions.",
       "trigger_condition": "appears_without_performance_metric",
       "context_exceptions": ["fast-growing", "fast food", "fast fashion"],
-      "related_parameter_id": "responsive_requirements",
-      "question_template": "You asked for a 'fast' website—do you have specific performance targets (e.g., Core Web Vitals, under 2s load time) or expected traffic levels?"
+      "related_parameter_id": null,
+      "mapping_note": "No dedicated performance_requirements parameter exists in the current 16-parameter schema; avoid forcing an inaccurate mapping to responsive_requirements.",
+      "question_template": "You asked for a 'fast' website—do you have specific performance targets (e.g., Core Web Vitals, under 2s load time) or expected concurrent traffic levels?"
     },
     {
       "term": "attractive",
@@ -35,11 +37,12 @@
     },
     {
       "term": "secure",
-      "definition": "Broad security expectation without specifying authentication, compliance, or data protection requirements.",
+      "definition": "Broad security expectation without specifying authentication, encryption, compliance, or data protection standards.",
       "trigger_condition": "appears_without_security_standard",
       "context_exceptions": ["securely hosted"],
-      "related_parameter_id": "user_authentication",
-      "question_template": "You mentioned 'secure'—are there specific security or compliance requirements (e.g., HTTPS, MFA, GDPR, PCI-DSS) we must support?"
+      "related_parameter_id": null,
+      "mapping_note": "No dedicated security_and_compliance parameter exists in the current 16-parameter schema; 'secure' may refer to HTTPS, GDPR, or PCI-DSS rather than user_authentication.",
+      "question_template": "You mentioned 'secure'—are there specific security or compliance standards (e.g., HTTPS, MFA, GDPR, PCI-DSS, role permissions) we must support?"
     },
     {
       "term": "professional",
@@ -56,6 +59,79 @@
       "context_exceptions": [],
       "related_parameter_id": "features",
       "question_template": "Which workflows need to be 'easy to use'—for example, customer navigation, checkout, or admin content updates?"
+    },
+    {
+      "term": "clean",
+      "definition": "Subjective visual/layout descriptor without concrete reference examples, spacing, or typography guidelines.",
+      "trigger_condition": "appears_without_specific_reference",
+      "context_exceptions": ["clean data", "clean up", "clean energy"],
+      "related_parameter_id": "design_direction",
+      "question_template": "You described the design as 'clean'—could you share 1–2 reference websites or brand examples that capture that visual simplicity?"
+    },
+    {
+      "term": "simple",
+      "definition": "Ambiguous scope or design term that does not specify which pages, features, or workflows are included or excluded.",
+      "trigger_condition": "appears_without_explicit_page_or_feature_list",
+      "context_exceptions": ["simple html"],
+      "related_parameter_id": "pages_and_scope",
+      "question_template": "When you say 'simple', which exact pages and features should be included in v1, and what should be left out?"
+    },
+    {
+      "term": "minimal",
+      "definition": "Subjective aesthetic or scope descriptor unless paired with concrete design references or an explicit feature list.",
+      "trigger_condition": "appears_without_specific_reference",
+      "context_exceptions": ["minimal budget", "minimal downtime"],
+      "related_parameter_id": "design_direction",
+      "question_template": "Does 'minimal' refer to a minimalist visual aesthetic (if so, any reference sites?) or a minimal v1 feature scope?"
+    },
+    {
+      "term": "scalable",
+      "definition": "Unquantified growth/capacity requirement without expected traffic volume, user count, or infrastructure targets.",
+      "trigger_condition": "appears_without_capacity_or_traffic_metric",
+      "context_exceptions": [],
+      "related_parameter_id": null,
+      "mapping_note": "Scalability spans architecture, database, and hosting rather than a single existing parameter; documented for future non-functional parameter support.",
+      "question_template": "You mentioned 'scalable'—what expected monthly visitors, product catalog size, or future features should the architecture support?"
+    },
+    {
+      "term": "SEO-friendly",
+      "definition": "Broad search-optimization expectation without specifying technical SEO, schema markup, metadata, redirects, or content scope.",
+      "trigger_condition": "appears_without_specific_seo_deliverables",
+      "context_exceptions": [],
+      "related_parameter_id": "features",
+      "question_template": "What specific SEO capabilities do you expect (e.g., editable meta tags, XML sitemap, 301 redirects from an existing site, or structured schema markup)?"
+    },
+    {
+      "term": "soon",
+      "definition": "Non-specific timeframe without a target calendar date or week-based milestone.",
+      "trigger_condition": "appears_without_calendar_date_or_duration",
+      "context_exceptions": ["as soon as"],
+      "related_parameter_id": "timeline",
+      "question_template": "You mentioned launching 'soon'—what exact target date or number of weeks are you aiming for?"
+    },
+    {
+      "term": "ASAP",
+      "definition": "Urgency indicator that does not establish an explicit launch date or delivery window.",
+      "trigger_condition": "appears_without_calendar_date_or_duration",
+      "context_exceptions": [],
+      "related_parameter_id": "timeline",
+      "question_template": "You noted 'ASAP'—what is your earliest realistic launch date or hard deadline?"
+    },
+    {
+      "term": "affordable",
+      "definition": "Subjective cost expectation without a numeric budget range or cap.",
+      "trigger_condition": "appears_without_numeric_budget",
+      "context_exceptions": [],
+      "related_parameter_id": "budget",
+      "question_template": "Since 'affordable' varies by scope, what numeric budget range have you allocated for this project?"
+    },
+    {
+      "term": "reasonable",
+      "definition": "Subjective cost or schedule expectation without a concrete budget figure or timeline.",
+      "trigger_condition": "appears_without_numeric_budget_or_date",
+      "context_exceptions": ["reasonable effort"],
+      "related_parameter_id": "budget",
+      "question_template": "Could you share a specific budget range (or timeline window) for what feels 'reasonable' for your team?"
     }
   ]
 }

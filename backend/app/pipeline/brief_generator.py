@@ -69,6 +69,24 @@ def generate_brief(
     for finding in validated_findings:
         if finding.status != "Confirmed" or finding.applicability != "Applicable":
             continue
+
+        resolved_from_conflict = (
+            finding.resolution is not None
+            and any(
+                ev.previous_status == "Conflict" and ev.new_status == "Confirmed"
+                for ev in finding.resolution.history
+            )
+        )
+        if resolved_from_conflict and finding.evidence:
+            client_quotes = [
+                ev.quote.strip()
+                for ev in finding.evidence
+                if ev.source == "client_answer" and ev.quote.strip()
+            ]
+            if client_quotes:
+                confirmed_by_param.setdefault(finding.parameter_id, []).extend(client_quotes)
+                continue
+
         quote = finding.quote.strip() if finding.quote else ""
         if not quote:
             continue
