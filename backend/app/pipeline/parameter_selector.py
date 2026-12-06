@@ -24,40 +24,54 @@ class ParameterSpec:
     applicability: ApplicabilityStatus
 
 
-def is_supported_project_type(project_type: str | None, confidence: float) -> bool:
-    """Return True if the classified project type is supported in the MVP."""
-    if not project_type:
-        return False
+def _lookup_supported_project_type(
+    project_type: str | None,
+) -> tuple[bool, float]:
+    """Return `(is_supported_mvp_type, min_confidence)` for `project_type`."""
+    if not project_type or not project_type.strip():
+        return False, 0.55
 
+    target = project_type.strip().lower()
     domains_kb = load_kb_file("domains.json")
     for domain in domains_kb.get("domains", []):
         if not domain.get("supported_in_mvp", False):
             continue
         for ptype in domain.get("project_types", []):
             if (
-                ptype.get("label", "").lower() == project_type.strip().lower()
+                ptype.get("label", "").strip().lower() == target
                 and ptype.get("supported_in_mvp", False)
             ):
                 min_conf = float(ptype.get("min_confidence", 0.55))
-                return confidence >= min_conf
-    return False
+                return True, min_conf
+    return False, 0.55
+
+
+def is_supported_project_type(project_type: str | None, confidence: float) -> bool:
+    """Return True if the classified project type is supported in the MVP and meets threshold."""
+    is_mvp_type, min_conf = _lookup_supported_project_type(project_type)
+    return is_mvp_type and confidence >= min_conf
 
 
 def select_parameters(
     project_type: str | None,
     confidence: float,
 ) -> list[ParameterSpec]:
-    """Return applicable parameter specs from the JSON knowledge base."""
+    """Return parameter specs with rules-based ApplicabilityStatus from the KB."""
     kb = load_kb_file("website_parameters.json")
-    supported = is_supported_project_type(project_type, confidence)
+    is_mvp_type, min_conf = _lookup_supported_project_type(project_type)
+    sufficient_confidence = is_mvp_type and confidence >= min_conf
+    target_type = project_type.strip().lower() if project_type and project_type.strip() else None
 
     specs: list[ParameterSpec] = []
     for raw in kb.get("parameters", []):
-        applicable_types = [t.lower() for t in raw.get("applicable_project_types", [])]
-        if supported and project_type and project_type.strip().lower() in applicable_types:
-            applicability: ApplicabilityStatus = "Applicable"
-        elif project_type is None or not supported:
-            applicability = "Undetermined" if project_type is None else "Not Applicable"
+        applicable_types = [t.strip().lower() for t in raw.get("applicable_project_types", [])]
+
+        if target_type is None:
+            applicability: ApplicabilityStatus = "Undetermined"
+        elif is_mvp_type and not sufficient_confidence:
+            applicability = "Undetermined"
+        elif sufficient_confidence and target_type in applicable_types:
+            applicability = "Applicable"
         else:
             applicability = "Not Applicable"
 

@@ -1,5 +1,5 @@
 {
-  "version": "1.0.0",
+  "version": "1.1.0",
   "conflict_pairs": [
     {
       "id": "static_vs_ecommerce_or_auth",
@@ -31,20 +31,24 @@
     {
       "id": "low_budget_vs_enterprise_scope",
       "description": "A minimal/very low budget conflicts with custom enterprise-scale multi-system scope.",
+      "issue_type": "feasibility_concern",
+      "generates_conflict": false,
       "parameter_a": "budget",
       "keywords_a": ["under $500", "under 500", "very tight budget", "minimal budget", "cheap", "free"],
       "parameter_b": "features",
       "keywords_b": ["custom ai", "multi-vendor marketplace", "erp integration", "custom mobile app", "real-time video"],
-      "reason": "The stated minimal budget conflicts with the high-complexity custom features requested."
+      "reason": "A budget/scope mismatch should trigger clarification or feasibility review rather than automatically generating a Conflict finding; it is a feasibility concern, not a logical contradiction."
     },
     {
       "id": "urgent_timeline_vs_large_custom_build",
       "description": "An immediate/few-days deadline conflicts with a full custom multi-feature website build.",
+      "issue_type": "feasibility_concern",
+      "generates_conflict": false,
       "parameter_a": "timeline",
       "keywords_a": ["this weekend", "in 2 days", "in 3 days", "by tomorrow", "asap", "within a week"],
       "parameter_b": "features",
       "keywords_b": ["multi-vendor", "custom crm", "full e-commerce", "custom booking engine", "erp integration"],
-      "reason": "The requested immediate timeline conflicts with the complexity of the custom features described."
+      "reason": "A timeline/scope mismatch should trigger clarification or feasibility review rather than automatically generating a Conflict finding; it is a feasibility concern, not a logical contradiction."
     }
   ],
   "payment_separation": {
@@ -73,6 +77,12 @@
   },
   "status_rules": {
     "vague_term_forces_unclear": true,
+    "vague_term_forces_unclear_scope": {
+      "scope": "specific_associated_finding_only",
+      "requires_context_evaluation": true,
+      "respects_vague_terms_context_exceptions": true,
+      "independent_findings_remain_eligible_for_confirmed": true
+    },
     "allow_llm_conflict": false,
     "unresolved_brief_value": "To be confirmed"
   }

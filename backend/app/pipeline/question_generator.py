@@ -10,7 +10,17 @@ from app.prompts.stage_prompts import build_question_generator_prompt
 from app.schemas.analysis import Finding, PriorityLevel, Question
 from app.services.llm_client import LLMClient, LLMInvalidResponseError
 
-_PRIORITY_ORDER: dict[PriorityLevel, int] = {"Blocker": 0, "Important": 1, "Optional": 2}
+_PRIORITY_ORDER: dict[PriorityLevel, int] = {
+    "Blocker": 0,
+    "Important": 1,
+    "Optional": 2,
+}
+_STATUS_ORDER: dict[str, int] = {
+    "Conflict": 0,
+    "Unclear": 1,
+    "Missing": 2,
+}
+_UNRESOLVED_STATUSES = {"Unclear", "Missing", "Conflict"}
 
 
 class QuestionGeneratorOutput(BaseModel):
@@ -20,6 +30,7 @@ class QuestionGeneratorOutput(BaseModel):
 
 
 def _vague_question_map() -> dict[str, str]:
+    """Load vague-term clarification templates keyed by lowercase term."""
     kb = load_kb_file("vague_terms.json")
     return {
         str(entry["term"]).lower(): str(entry["question_template"])
@@ -28,42 +39,99 @@ def _vague_question_map() -> dict[str, str]:
     }
 
 
+def _highest_priority(findings: list[Finding]) -> PriorityLevel:
+    """Return the highest priority across a group of findings."""
+    return min(findings, key=lambda f: _PRIORITY_ORDER[f.priority]).priority
+
+
+def _select_representative_findings(gap_findings: list[Finding]) -> list[Finding]:
+    """Consolidate unresolved findings without dropping conflicts or higher priorities.
+
+    - Distinct Conflict findings (by `(parameter_id, quote, quote_2)`) are always preserved.
+    - Non-conflict findings (`Unclear` / `Missing`) are deduplicated per `parameter_id`,
+      keeping the highest-severity status (`Unclear` over `Missing`) and highest priority.
+    - If a `parameter_id` already has a `Conflict`, redundant non-conflict findings for that
+      same `parameter_id` are suppressed so the conflict question is not duplicated or shadowed.
+    """
+    conflicts: list[Finding] = []
+    seen_conflicts: set[tuple[str, str | None, str | None]] = set()
+    conflict_params: set[str] = set()
+    non_conflicts_by_param: dict[str, list[Finding]] = {}
+
+    for finding in gap_findings:
+        if finding.status == "Conflict":
+            key = (finding.parameter_id, finding.quote, finding.quote_2)
+            if key not in seen_conflicts:
+                seen_conflicts.add(key)
+                conflicts.append(finding)
+                conflict_params.add(finding.parameter_id)
+        else:
+            non_conflicts_by_param.setdefault(finding.parameter_id, []).append(finding)
+
+    selected: list[Finding] = list(conflicts)
+    for param_id, group in non_conflicts_by_param.items():
+        if param_id in conflict_params:
+            continue
+        best = min(
+            group,
+            key=lambda f: (_STATUS_ORDER.get(f.status, 99), _PRIORITY_ORDER[f.priority]),
+        )
+        best_priority = _highest_priority(group)
+        if best.priority != best_priority:
+            best = best.model_copy(update={"priority": best_priority})
+        selected.append(best)
+
+    selected.sort(key=lambda f: (_PRIORITY_ORDER[f.priority], _STATUS_ORDER.get(f.status, 99)))
+    return selected
+
+
+def _build_template_question_text(
+    finding: Finding,
+    param_map: dict[str, ParameterSpec],
+    vague_templates: dict[str, str],
+) -> str:
+    """Select the most specific deterministic question text for a finding."""
+    if finding.status == "Conflict":
+        q1 = finding.quote or "one requirement"
+        q2 = finding.quote_2 or "another requirement"
+        return (
+            f"There appears to be a conflict regarding {finding.label} "
+            f"('{q1}' vs '{q2}'). Which requirement should apply?"
+        )
+    if finding.vague_term and finding.vague_term.lower() in vague_templates:
+        return vague_templates[finding.vague_term.lower()]
+    if finding.parameter_id in param_map:
+        return param_map[finding.parameter_id].question_template
+    return f"Could you clarify the requirements for {finding.label}?"
+
+
 def _fallback_questions(
     gap_findings: list[Finding],
     param_map: dict[str, ParameterSpec],
 ) -> list[Question]:
-    """Generate deterministic questions from KB templates when LLM output is unavailable."""
+    """Generate deterministic questions from KB templates for all unresolved findings."""
     vague_templates = _vague_question_map()
-    seen: set[str] = set()
-    questions: list[Question] = []
+    selected = _select_representative_findings(gap_findings)
 
-    for finding in gap_findings:
-        if finding.parameter_id in seen:
-            continue
-        seen.add(finding.parameter_id)
-
-        if finding.vague_term and finding.vague_term.lower() in vague_templates:
-            text = vague_templates[finding.vague_term.lower()]
-        elif finding.status == "Conflict":
-            text = (
-                f"There appears to be a conflict regarding {finding.label} "
-                f"('{finding.quote}' vs '{finding.quote_2}'). Which requirement should apply?"
-            )
-        elif finding.parameter_id in param_map:
-            text = param_map[finding.parameter_id].question_template
-        else:
-            text = f"Could you clarify the requirements for {finding.label}?"
-
-        questions.append(
-            Question(
-                parameter_id=finding.parameter_id,
-                text=text,
-                priority=finding.priority,
-            )
+    questions = [
+        Question(
+            parameter_id=finding.parameter_id,
+            text=_build_template_question_text(finding, param_map, vague_templates),
+            priority=finding.priority,
         )
-
+        for finding in selected
+    ]
     questions.sort(key=lambda q: _PRIORITY_ORDER[q.priority])
     return questions
+
+
+def _has_conflict_context(question_text: str, conflict: Finding) -> bool:
+    """Return True if an LLM-generated conflict question preserves contradictory context."""
+    lower_text = question_text.lower()
+    has_q1 = bool(conflict.quote and conflict.quote.lower() in lower_text)
+    has_q2 = bool(conflict.quote_2 and conflict.quote_2.lower() in lower_text)
+    mentions_conflict = "conflict" in lower_text or "contradict" in lower_text or "vs" in lower_text
+    return (has_q1 and has_q2) or mentions_conflict
 
 
 async def generate_questions(
@@ -76,53 +144,133 @@ async def generate_questions(
     gap_findings = [
         f
         for f in validated_findings
-        if f.status in ("Unclear", "Missing", "Conflict")
+        if f.status in _UNRESOLVED_STATUSES and f.applicability != "Not Applicable"
     ]
     if not gap_findings:
         return [], warnings
 
     param_map = {p.id: p for p in parameter_specs}
+    vague_templates = _vague_question_map()
+    representative = _select_representative_findings(gap_findings)
+
     templates = {
-        f.parameter_id: param_map[f.parameter_id].question_template
-        for f in gap_findings
-        if f.parameter_id in param_map
+        f.parameter_id: _build_template_question_text(f, param_map, vague_templates)
+        for f in representative
     }
-    findings_payload = [f.model_dump() for f in gap_findings]
+    findings_payload = [f.model_dump() for f in representative]
     prompt = build_question_generator_prompt(findings_payload, templates)
 
-    try:
-        output = await llm_client.generate_json(prompt, QuestionGeneratorOutput)
-    except LLMInvalidResponseError:
-        warnings.append(
-            "Question generation output could not be parsed; used knowledge-base question templates."
-        )
-        return _fallback_questions(gap_findings, param_map), warnings
+    output: QuestionGeneratorOutput | None = None
+    for attempt in range(2):
+        try:
+            output = await llm_client.generate_json(prompt, QuestionGeneratorOutput)
+            break
+        except LLMInvalidResponseError:
+            if attempt == 0:
+                continue
+            warnings.append(
+                "Question generation output could not be parsed after retry; used knowledge-base question templates."
+            )
+            return _fallback_questions(gap_findings, param_map), warnings
 
-    # Deduplicate by parameter_id and enforce priority ordering
-    deduped: list[Question] = []
-    seen_params: set[str] = set()
-    gap_param_priority = {f.parameter_id: f.priority for f in gap_findings}
+    assert output is not None
+
+    # Index expected priorities and conflicts by parameter_id without list-order downgrade
+    param_priorities: dict[str, PriorityLevel] = {}
+    conflicts_by_param: dict[str, list[Finding]] = {}
+    non_conflicts_by_param: dict[str, Finding] = {}
+
+    for finding in representative:
+        existing_prio = param_priorities.get(finding.parameter_id)
+        if existing_prio is None or _PRIORITY_ORDER[finding.priority] < _PRIORITY_ORDER[existing_prio]:
+            param_priorities[finding.parameter_id] = finding.priority
+
+        if finding.status == "Conflict":
+            conflicts_by_param.setdefault(finding.parameter_id, []).append(finding)
+        else:
+            non_conflicts_by_param[finding.parameter_id] = finding
+
+    final_questions: list[Question] = []
+    seen_non_conflict_params: set[str] = set()
+    covered_conflict_keys: set[tuple[str, str | None, str | None]] = set()
+    seen_texts: set[str] = set()
 
     for q in output.questions:
-        if not q.text.strip() or q.parameter_id in seen_params:
+        cleaned_text = q.text.strip()
+        if not cleaned_text or q.parameter_id not in param_priorities:
             continue
-        if q.parameter_id not in gap_param_priority:
+
+        norm_text = cleaned_text.lower()
+        if norm_text in seen_texts:
             continue
-        seen_params.add(q.parameter_id)
-        deduped.append(
+
+        param_conflicts = conflicts_by_param.get(q.parameter_id, [])
+        if param_conflicts:
+            # Match to the first uncovered conflict for this parameter that preserves context
+            matched_conflict = next(
+                (
+                    c
+                    for c in param_conflicts
+                    if (c.parameter_id, c.quote, c.quote_2) not in covered_conflict_keys
+                    and _has_conflict_context(cleaned_text, c)
+                ),
+                None,
+            )
+            if matched_conflict is not None:
+                key = (matched_conflict.parameter_id, matched_conflict.quote, matched_conflict.quote_2)
+                covered_conflict_keys.add(key)
+                seen_texts.add(norm_text)
+                final_questions.append(
+                    Question(
+                        parameter_id=q.parameter_id,
+                        text=cleaned_text,
+                        priority=param_priorities[q.parameter_id],
+                    )
+                )
+            continue
+
+        if q.parameter_id in seen_non_conflict_params:
+            continue
+
+        seen_non_conflict_params.add(q.parameter_id)
+        seen_texts.add(norm_text)
+        final_questions.append(
             Question(
                 parameter_id=q.parameter_id,
-                text=q.text.strip(),
-                priority=gap_param_priority[q.parameter_id],
+                text=cleaned_text,
+                priority=param_priorities[q.parameter_id],
             )
         )
 
-    # Ensure any Blocker/Conflict gap without an LLM question still gets a template question
-    for finding in gap_findings:
-        if finding.parameter_id not in seen_params and finding.priority == "Blocker":
-            fallback = _fallback_questions([finding], param_map)
-            deduped.extend(fallback)
-            seen_params.add(finding.parameter_id)
+    # Ensure every Conflict and every omitted Blocker/Important/Optional finding is covered
+    for finding in representative:
+        if finding.status == "Conflict":
+            key = (finding.parameter_id, finding.quote, finding.quote_2)
+            if key in covered_conflict_keys:
+                continue
+            text = _build_template_question_text(finding, param_map, vague_templates)
+            if text.lower() not in seen_texts:
+                covered_conflict_keys.add(key)
+                seen_texts.add(text.lower())
+                final_questions.append(
+                    Question(
+                        parameter_id=finding.parameter_id,
+                        text=text,
+                        priority=finding.priority,
+                    )
+                )
+        elif finding.parameter_id not in seen_non_conflict_params:
+            text = _build_template_question_text(finding, param_map, vague_templates)
+            seen_non_conflict_params.add(finding.parameter_id)
+            if text.lower() not in seen_texts:
+                seen_texts.add(text.lower())
+                final_questions.append(
+                    Question(
+                        parameter_id=finding.parameter_id,
+                        text=text,
+                        priority=finding.priority,
+                    )
+                )
 
-    deduped.sort(key=lambda q: _PRIORITY_ORDER[q.priority])
-    return deduped, warnings
+    final_questions.sort(key=lambda q: _PRIORITY_ORDER[q.priority])
+    return final_questions, warnings
