@@ -1,117 +1,294 @@
 {
-  "version": "1.0.0",
+  "version": "1.1.0",
   "parameters": [
     {
       "id": "project_objective",
       "label": "Project Objective",
+      "description": "Primary business goal, target conversion outcome, and measurable acceptance criteria for the website.",
       "applicable_project_types": ["Website"],
       "default_priority": "Blocker",
-      "question_template": "What is the primary business goal or outcome you want this website to achieve?"
+      "extraction_hints": [
+        "business goal",
+        "increase sales or leads",
+        "accept online bookings or donations",
+        "redesign goals or acceptance criteria"
+      ],
+      "examples": [
+        "increase monthly recurring donations",
+        "generate B2B demo requests"
+      ],
+      "question_template": "What is the primary business goal for this website, and what measurable outcome or acceptance criteria will define success at launch?"
     },
     {
       "id": "target_audience",
       "label": "Target Audience",
+      "description": "Intended visitors, customer segments, user personas, or regional language audiences.",
       "applicable_project_types": ["Website"],
       "default_priority": "Important",
-      "question_template": "Who are the primary users or customers visiting this website?"
+      "extraction_hints": [
+        "customer segment",
+        "B2B or B2C users",
+        "existing vs new visitors",
+        "regional or language audience"
+      ],
+      "examples": [
+        "pet owners",
+        "HR teams at mid-size companies",
+        "dine-in and takeaway customers"
+      ],
+      "question_template": "Who are the primary users or customer segments visiting this website, and do you need to support specific regions or languages?"
     },
     {
       "id": "website_type",
       "label": "Website Type",
+      "description": "Core website category and whether the engagement is a brand-new build, redesign of an existing site, or platform migration.",
       "applicable_project_types": ["Website"],
       "default_priority": "Blocker",
-      "question_template": "What kind of website do you need (e.g., marketing site, e-commerce store, portfolio, booking portal)?"
+      "extraction_hints": [
+        "e-commerce store",
+        "marketing or brochure site",
+        "portfolio or landing page",
+        "redesign or revamp of existing website",
+        "website migration"
+      ],
+      "examples": [
+        "e-commerce website",
+        "portfolio website",
+        "redesign of our existing company site"
+      ],
+      "question_template": "What type of website do you need (e.g., marketing site, e-commerce store, portfolio, booking portal), and is this a new build, redesign, or migration of an existing site?"
     },
     {
       "id": "pages_and_scope",
       "label": "Pages and Scope",
+      "description": "Explicitly required pages, navigation sections, legal/privacy pages (Privacy Policy, Terms, Cookie Notice), and URL preservation scope for redesigns.",
       "applicable_project_types": ["Website"],
       "default_priority": "Blocker",
-      "question_template": "Which specific pages or sections must be included in the initial launch?"
+      "extraction_hints": [
+        "named pages or sections",
+        "sitemap or navigation items",
+        "legal pages like privacy policy or terms",
+        "existing pages to keep or redirect"
+      ],
+      "examples": [
+        "Home, Shop, Product Detail, Cart, Checkout",
+        "Menu, Reservations, Location, Contact"
+      ],
+      "question_template": "Which specific pages or sections must be included at launch (including any required legal/privacy pages or existing pages to carry over)?"
     },
     {
       "id": "features",
       "label": "Features",
+      "description": "Interactive capabilities, multi-language/localization support, on-page SEO features, cookie/GDPR consent controls, and functional workflows.",
       "applicable_project_types": ["Website"],
       "default_priority": "Blocker",
-      "question_template": "What core interactive features (e.g., contact forms, search, cart, booking) are required?"
+      "extraction_hints": [
+        "search, filtering, cart, booking, or contact forms",
+        "multi-language or bilingual support",
+        "SEO metadata, sitemaps, or URL redirects",
+        "cookie consent banner or GDPR privacy controls"
+      ],
+      "examples": [
+        "table reservation form",
+        "bilingual English/Spanish support",
+        "Stripe recurring donations and newsletter signup"
+      ],
+      "question_template": "What core interactive features are required (e.g., forms, search, booking, multi-language support, SEO setup, or GDPR/cookie consent)?"
     },
     {
       "id": "user_authentication",
       "label": "User Authentication",
+      "description": "Account registration, login flows, member portals, and admin or staff access roles.",
       "applicable_project_types": ["Website"],
       "default_priority": "Important",
-      "question_template": "Do users or admins need to sign up and log in, and if so, what roles are required?"
+      "extraction_hints": [
+        "sign up, login, or member portal",
+        "customer accounts vs admin dashboard",
+        "explicit statements like no login"
+      ],
+      "examples": [
+        "customer login for order history",
+        "admin dashboard to manage bookings",
+        "no user accounts needed"
+      ],
+      "question_template": "Do customers or staff need user accounts, login, or role-based admin access, or should the site be completely public with no login?"
     },
     {
       "id": "payment_gateway",
       "label": "Payment Gateway",
+      "description": "Website customer checkout and payment processing only (conditional on transactional sites; not compulsory for informational/portfolio websites and distinct from freelancer billing).",
       "applicable_project_types": ["Website"],
-      "default_priority": "Important",
-      "question_template": "Does the website itself need customer online checkout/payment processing, and which payment gateway is preferred?"
+      "default_priority": "Optional",
+      "conditional_note": "Relevant only when the website sells products, takes paid bookings, or accepts online donations.",
+      "extraction_hints": [
+        "Stripe, PayPal, Razorpay, or credit card checkout",
+        "recurring subscriptions or donations",
+        "explicit no-payment statements"
+      ],
+      "examples": [
+        "Stripe checkout",
+        "Razorpay checkout",
+        "no online payments"
+      ],
+      "question_template": "If the website needs customer checkout or online donations, which payment gateway (e.g., Stripe, Razorpay, PayPal) and currencies must be supported?"
     },
     {
       "id": "design_direction",
       "label": "Design Direction",
+      "description": "Visual style, brand guidelines, typography, color palette, Figma/mockup availability, and reference websites.",
       "applicable_project_types": ["Website"],
       "default_priority": "Important",
-      "question_template": "Do you have brand guidelines, reference websites, or specific visual style preferences?"
+      "extraction_hints": [
+        "brand guidelines or style guide",
+        "Figma designs or wireframes",
+        "reference websites",
+        "subjective aesthetic words like modern or clean"
+      ],
+      "examples": [
+        "we have a brand style guide and Figma wireframes",
+        "minimalist editorial layout"
+      ],
+      "question_template": "Do you have existing brand guidelines, Figma/design assets, or 2–3 reference websites that represent your desired look and feel?"
     },
     {
       "id": "responsive_requirements",
       "label": "Responsive Requirements",
+      "description": "Mobile, tablet, and desktop layout priorities, browser compatibility, and accessibility (WCAG) standards.",
       "applicable_project_types": ["Website"],
       "default_priority": "Important",
-      "question_template": "Are there specific mobile, tablet, or desktop viewport priorities or accessibility standards required?"
+      "extraction_hints": [
+        "mobile-first or responsive design",
+        "desktop vs mobile priority",
+        "browser support",
+        "WCAG or accessibility compliance"
+      ],
+      "examples": [
+        "responsive mobile-first design",
+        "WCAG 2.1 AA accessibility"
+      ],
+      "question_template": "What are your responsive priorities across mobile, tablet, and desktop, and are there specific accessibility (e.g., WCAG AA) or browser targets?"
     },
     {
       "id": "integrations",
       "label": "Integrations",
+      "description": "Third-party services, analytics platforms (GA4, Tag Manager), CRM, email marketing, maps, or external APIs.",
       "applicable_project_types": ["Website"],
       "default_priority": "Important",
-      "question_template": "Which third-party tools or APIs (e.g., CRM, analytics, email marketing, CMS) must the website integrate with?"
+      "extraction_hints": [
+        "Google Analytics, GA4, or tracking pixels",
+        "CRM like HubSpot or Salesforce",
+        "Mailchimp, Calendly, Google Maps, or webhooks"
+      ],
+      "examples": [
+        "HubSpot CRM integration",
+        "Calendly and Google Analytics",
+        "Mailchimp newsletter signup"
+      ],
+      "question_template": "Which third-party tools must the website connect with (e.g., analytics like GA4, CRM, email marketing, booking calendars, or external APIs)?"
     },
     {
       "id": "content_responsibility",
       "label": "Content Responsibility",
+      "description": "Ownership and readiness of website copy, images, product catalogs, legal text, translated content, and content migration from an old site.",
       "applicable_project_types": ["Website"],
       "default_priority": "Important",
-      "question_template": "Will you provide all copy, images, and product data, or is content creation part of the project scope?"
+      "extraction_hints": [
+        "who writes copy or supplies photos",
+        "product catalog or menu data readiness",
+        "translated content ownership",
+        "migrating content from existing website"
+      ],
+      "examples": [
+        "we will provide all copy and architectural photos",
+        "need copywriting and stock photography"
+      ],
+      "question_template": "Will you provide all copy, images, product data, and translations (or existing site content to migrate), and when will those assets be ready?"
     },
     {
       "id": "technology_constraints",
       "label": "Technology Constraints",
+      "description": "Required or prohibited frameworks, CMS platforms, SEO/migration constraints, or existing codebase dependencies.",
       "applicable_project_types": ["Website"],
       "default_priority": "Optional",
-      "question_template": "Do you have a required tech stack, CMS, or platform constraint (e.g., Next.js, WordPress, Shopify)?"
+      "extraction_hints": [
+        "Next.js, React, WordPress, Shopify, Webflow",
+        "headless CMS requirements",
+        "migration from existing platform"
+      ],
+      "examples": [
+        "built with Next.js",
+        "Shopify website",
+        "WordPress with existing theme"
+      ],
+      "question_template": "Do you have any mandatory tech stack, CMS, or platform constraints (or an existing site platform we need to migrate from)?"
     },
     {
       "id": "hosting_and_deployment",
       "label": "Hosting and Deployment",
+      "description": "Target hosting platform, domain registrar/DNS access, SSL, staging environment, and deployment handoff credentials.",
       "applicable_project_types": ["Website"],
       "default_priority": "Optional",
-      "question_template": "Where will the website be hosted, and do you already own the domain and hosting accounts?"
+      "extraction_hints": [
+        "Vercel, Netlify, AWS, cPanel, or managed hosting",
+        "domain and DNS access",
+        "existing server migration or staging setup"
+      ],
+      "examples": [
+        "deployed on Vercel",
+        "we already own the domain on Cloudflare"
+      ],
+      "question_template": "Where will the website be hosted, and do you already have domain registrar, DNS, and hosting account access ready for deployment?"
     },
     {
       "id": "timeline",
       "label": "Timeline",
+      "description": "Target launch date, milestone deadlines, review windows, or hard event-driven dates.",
       "applicable_project_types": ["Website"],
       "default_priority": "Blocker",
-      "question_template": "What is your target launch date or key milestone schedule?"
+      "extraction_hints": [
+        "specific date or week count",
+        "launch deadline or event date",
+        "vague urgency like soon or ASAP"
+      ],
+      "examples": [
+        "target launch: 6 weeks",
+        "launch before June 15"
+      ],
+      "question_template": "What is your target launch date, and are there any fixed milestone or content-review deadlines we must plan around?"
     },
     {
       "id": "budget",
       "label": "Budget",
+      "description": "Client's allocated project budget range or cost ceiling (distinct from website customer checkout functionality).",
       "applicable_project_types": ["Website"],
       "default_priority": "Blocker",
-      "question_template": "What is your budget range for this website project?"
+      "extraction_hints": [
+        "dollar/currency amount or range",
+        "fixed-price or hourly cap",
+        "vague cost words like affordable or cheap"
+      ],
+      "examples": [
+        "budget: $3,500",
+        "between $2,000 and $4,000"
+      ],
+      "question_template": "What is your approved budget range for this website project?"
     },
     {
       "id": "maintenance",
       "label": "Maintenance",
+      "description": "Post-launch support, content updates, backups, uptime monitoring, security patching, and handoff/training expectations.",
       "applicable_project_types": ["Website"],
       "default_priority": "Optional",
-      "question_template": "Will you need ongoing maintenance, updates, or post-launch support?"
+      "extraction_hints": [
+        "ongoing maintenance or retainer",
+        "monthly updates or support",
+        "handoff and team training"
+      ],
+      "examples": [
+        "plus monthly maintenance",
+        "internal team will manage updates after handoff"
+      ],
+      "question_template": "After launch, do you need ongoing maintenance, backups, and support, or a one-time handoff with documentation/training?"
     }
   ]
 }
