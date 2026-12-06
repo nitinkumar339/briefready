@@ -620,14 +620,14 @@ def test_vague_or_unverified_client_answer_does_not_upgrade_unclear() -> None:
 
 
 def test_conflict_matching_exact_id_sorted_pair_and_no_single_param_false_match() -> None:
-    text = "We have a cheap budget under $500 and want a multi-vendor marketplace."
+    text = "We need a static website with user login and shopping cart."
     specs = select_parameters("Website", 0.9)
 
     prior_event = ResolutionEvent(
         previous_status="Missing",
         new_status="Conflict",
         source="conflict_rule",
-        source_id="low_budget_vs_enterprise_scope",
+        source_id="static_vs_ecommerce_or_auth",
         evidence_index=None,
         explanation="Initial conflict.",
     )
@@ -635,9 +635,9 @@ def test_conflict_matching_exact_id_sorted_pair_and_no_single_param_false_match(
     # 1. Exact conflict ID match preserves history
     prev_exact = [
         Finding(
-            finding_id="conflict:low_budget_vs_enterprise_scope",
-            parameter_id="budget",
-            label="Budget",
+            finding_id="conflict:static_vs_ecommerce_or_auth",
+            parameter_id="website_type",
+            label="Website Type",
             status="Conflict",
             resolution=ResolutionMetadata(state="unresolved", history=[prior_event]),
             reason="Initial conflict.",
@@ -647,16 +647,16 @@ def test_conflict_matching_exact_id_sorted_pair_and_no_single_param_false_match(
     ]
     res_exact, _ = validate_findings(text, [], specs, previous_findings=prev_exact)
     conflict_exact = next(f for f in res_exact if f.status == "Conflict")
-    assert conflict_exact.finding_id == "conflict:low_budget_vs_enterprise_scope"
+    assert conflict_exact.finding_id == "conflict:static_vs_ecommerce_or_auth"
     assert conflict_exact.resolution is not None
     assert len(conflict_exact.resolution.history) == 1
 
     # 2. Sorted parameter pair match preserves ID and history
     prev_pair = [
         Finding(
-            finding_id="conflict:budget:features",
-            parameter_id="budget",
-            label="Budget",
+            finding_id="conflict:features:website_type",
+            parameter_id="website_type",
+            label="Website Type",
             status="Conflict",
             resolution=ResolutionMetadata(state="unresolved", history=[prior_event]),
             reason="Pair conflict.",
@@ -666,24 +666,74 @@ def test_conflict_matching_exact_id_sorted_pair_and_no_single_param_false_match(
     ]
     res_pair, _ = validate_findings(text, [], specs, previous_findings=prev_pair)
     conflict_pair = next(f for f in res_pair if f.status == "Conflict")
-    assert conflict_pair.finding_id == "conflict:budget:features"
+    assert conflict_pair.finding_id == "conflict:features:website_type"
     assert conflict_pair.resolution is not None
     assert len(conflict_pair.resolution.history) == 1
 
-    # 3. Different conflict sharing only one parameter ('budget') must NOT match
+    # 3. Different conflict sharing only one parameter ('website_type') must NOT match
     prev_unrelated = [
         Finding(
-            finding_id="conflict:other_budget_only_rule",
-            parameter_id="budget",
-            label="Budget",
+            finding_id="conflict:other_website_type_only_rule",
+            parameter_id="website_type",
+            label="Website Type",
             status="Conflict",
             resolution=ResolutionMetadata(state="unresolved", history=[prior_event]),
-            reason="Different budget conflict.",
+            reason="Different website_type conflict.",
             priority="Blocker",
             applicability="Applicable",
         )
     ]
     res_unrelated, _ = validate_findings(text, [], specs, previous_findings=prev_unrelated)
     conflict_unrelated = next(f for f in res_unrelated if f.status == "Conflict")
-    assert conflict_unrelated.finding_id == "conflict:low_budget_vs_enterprise_scope"
+    assert conflict_unrelated.finding_id == "conflict:static_vs_ecommerce_or_auth"
     assert conflict_unrelated.resolution is None
+
+
+def test_all_three_genuine_conflict_rules_generate_conflicts() -> None:
+    text = (
+        "We want a static website with no login and no payments, "
+        "plus user accounts and Stripe checkout."
+    )
+    specs = select_parameters("Website", 0.9)
+    validated, _ = validate_findings(text, [], specs)
+
+    conflict_ids = {f.finding_id for f in validated if f.status == "Conflict"}
+    assert conflict_ids == {
+        "conflict:static_vs_ecommerce_or_auth",
+        "conflict:no_login_vs_auth_required",
+        "conflict:no_payments_vs_online_checkout",
+    }
+
+
+def test_feasibility_rules_with_generates_conflict_false_do_not_emit_conflict() -> None:
+    specs = select_parameters("Website", 0.9)
+
+    budget_text = "We have a cheap budget under $500 and want a multi-vendor marketplace with erp integration."
+    budget_validated, _ = validate_findings(
+        budget_text,
+        [],
+        specs,
+        client_answers=[
+            ClientAnswer(
+                answer_id="ans_budget_scope",
+                parameter_id="features",
+                text="Must also include real-time video.",
+            )
+        ],
+    )
+    assert all(f.status != "Conflict" for f in budget_validated)
+
+    timeline_text = "We need this by tomorrow with a full e-commerce custom booking engine."
+    timeline_validated, _ = validate_findings(
+        timeline_text,
+        [],
+        specs,
+        client_answers=[
+            ClientAnswer(
+                answer_id="ans_tl_scope",
+                parameter_id="features",
+                text="Also include custom CRM and multi-vendor support.",
+            )
+        ],
+    )
+    assert all(f.status != "Conflict" for f in timeline_validated)

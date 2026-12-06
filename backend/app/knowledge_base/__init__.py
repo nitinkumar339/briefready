@@ -70,6 +70,8 @@ class _VagueTermsKB(BaseModel):
 class _ConflictPairEntry(BaseModel):
     id: str = Field(min_length=1)
     description: str = Field(min_length=1)
+    issue_type: str | None = None
+    generates_conflict: bool = True
     parameter_a: str = Field(min_length=1)
     keywords_a: list[str] = Field(min_length=1)
     parameter_b: str = Field(min_length=1)
@@ -83,8 +85,15 @@ class _PaymentSeparationRules(BaseModel):
     customer_gateway_phrases: list[str] = Field(min_length=1)
 
 
+class _VagueTermForcesUnclearScope(BaseModel):
+    scope: str = Field(min_length=1)
+    requires_context_evaluation: bool
+    respects_vague_terms_context_exceptions: bool
+    independent_findings_remain_eligible_for_confirmed: bool
+
+
 class _StatusRules(BaseModel):
-    vague_term_forces_unclear: bool
+    vague_term_forces_unclear_scope: _VagueTermForcesUnclearScope
     allow_llm_conflict: bool
     unresolved_brief_value: str = Field(min_length=1)
 

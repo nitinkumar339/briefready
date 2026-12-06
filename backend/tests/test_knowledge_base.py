@@ -115,3 +115,17 @@ def test_integrity_check_rejects_invalid_parameter_references(tmp_path: Path) ->
 
     with pytest.raises(ValueError, match="Invalid related_parameter_id"):
         validate_kb_integrity(tmp_path)
+
+
+def test_validation_rules_conflict_pairs_generates_conflict_flags() -> None:
+    from app.knowledge_base import _ValidationRulesKB
+
+    rules_data = load_kb_file("validation_rules.json")
+    parsed = _ValidationRulesKB.model_validate(rules_data)
+    by_id = {pair.id: pair for pair in parsed.conflict_pairs}
+
+    assert by_id["static_vs_ecommerce_or_auth"].generates_conflict is True
+    assert by_id["no_login_vs_auth_required"].generates_conflict is True
+    assert by_id["no_payments_vs_online_checkout"].generates_conflict is True
+    assert by_id["low_budget_vs_enterprise_scope"].generates_conflict is False
+    assert by_id["urgent_timeline_vs_large_custom_build"].generates_conflict is False

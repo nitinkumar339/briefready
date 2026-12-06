@@ -76,7 +76,6 @@
     ]
   },
   "status_rules": {
-    "vague_term_forces_unclear": true,
     "vague_term_forces_unclear_scope": {
       "scope": "specific_associated_finding_only",
       "requires_context_evaluation": true,

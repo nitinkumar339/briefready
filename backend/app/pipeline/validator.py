@@ -58,7 +58,10 @@ def find_quote_offsets(
     return None
 
 
-def _detect_vague_term(quote: str) -> tuple[str, str] | None:
+def _detect_vague_term(
+    quote: str,
+    parameter_id: str | None = None,
+) -> tuple[str, str] | None:
     """Check `quote` against vague_terms.json respecting context exceptions."""
     kb = load_kb_file("vague_terms.json")
     lower_quote = quote.lower()
@@ -66,6 +69,9 @@ def _detect_vague_term(quote: str) -> tuple[str, str] | None:
     for entry in kb.get("vague_terms", []):
         term = str(entry.get("term", "")).strip()
         if not term:
+            continue
+        related_param = entry.get("related_parameter_id")
+        if parameter_id is not None and (related_param is None or related_param != parameter_id):
             continue
 
         pattern = rf"\b{re.escape(term.lower())}\b"
@@ -386,7 +392,7 @@ def _apply_evidence_rules(
             if note not in reason:
                 reason = f"{reason} {note}".strip()
 
-        vague_hit = _detect_vague_term(ev.quote)
+        vague_hit = _detect_vague_term(ev.quote, parameter_id=parameter_id)
         if vague_hit is not None:
             term, definition = vague_hit
             vague_term = vague_term or term
@@ -523,6 +529,8 @@ def _detect_conflicts(
     ]
 
     for pair in rules.get("conflict_pairs", []):
+        if not pair.get("generates_conflict", True):
+            continue
         ev_a = _find_keyword_evidence(pair.get("keywords_a", []), sources)
         if ev_a is None:
             continue
@@ -769,8 +777,20 @@ def validate_findings(
                     for ev in f.evidence
                 ]
             elif unclear_items:
-                primary = unclear_items[0]
-                evidence_pool = [ev for f in (unclear_items + confirmed_items) for ev in f.evidence]
+                client_unclear = [
+                    f
+                    for f in unclear_items
+                    if any(ev.source == "client_answer" for ev in f.evidence)
+                ]
+                if client_unclear:
+                    primary = client_unclear[-1]
+                    other_unclear = [f for f in unclear_items if f is not primary]
+                    evidence_pool = [
+                        ev for f in ([primary] + other_unclear + confirmed_items) for ev in f.evidence
+                    ]
+                else:
+                    primary = unclear_items[0]
+                    evidence_pool = [ev for f in (unclear_items + confirmed_items) for ev in f.evidence]
             elif confirmed_items:
                 primary = confirmed_items[0]
                 evidence_pool = [ev for f in confirmed_items for ev in f.evidence]
