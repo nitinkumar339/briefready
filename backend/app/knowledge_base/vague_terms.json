@@ -1,5 +1,5 @@
 {
-  "version": "1.1.0",
+  "version": "1.2.0",
   "vague_terms": [
     {
       "term": "modern",
@@ -14,7 +14,8 @@
       "definition": "Subjective usability goal without measurable user flows, accessibility targets, or UX criteria.",
       "trigger_condition": "appears_without_measurable_ux_criteria",
       "context_exceptions": [],
-      "related_parameter_id": "responsive_requirements",
+      "related_parameter_id": null,
+      "mapping_note": "General usability is not represented by a dedicated parameter in the current 16-parameter schema. Do not force-map this term to responsive_requirements. Ask for concrete user workflows or usability criteria.",
       "question_template": "What specific usability goals or user flows matter most for making the site 'user-friendly' (e.g., 2-step checkout, WCAG AA, mobile-first navigation)?"
     },
     {

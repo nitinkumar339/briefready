@@ -1,11 +1,11 @@
 {
-  "version": "1.1.0",
+  "version": "1.2.0",
   "parameters": [
     {
       "id": "project_objective",
       "label": "Project Objective",
       "description": "Primary business goal, target conversion outcome, and measurable acceptance criteria for the website.",
-      "applicable_project_types": ["Website"],
+      "applicable_project_types": ["website"],
       "default_priority": "Blocker",
       "extraction_hints": [
         "business goal",
@@ -23,7 +23,7 @@
       "id": "target_audience",
       "label": "Target Audience",
       "description": "Intended visitors, customer segments, user personas, or regional language audiences.",
-      "applicable_project_types": ["Website"],
+      "applicable_project_types": ["website"],
       "default_priority": "Important",
       "extraction_hints": [
         "customer segment",
@@ -42,7 +42,7 @@
       "id": "website_type",
       "label": "Website Type",
       "description": "Core website category and whether the engagement is a brand-new build, redesign of an existing site, or platform migration.",
-      "applicable_project_types": ["Website"],
+      "applicable_project_types": ["website"],
       "default_priority": "Blocker",
       "extraction_hints": [
         "e-commerce store",
@@ -62,7 +62,7 @@
       "id": "pages_and_scope",
       "label": "Pages and Scope",
       "description": "Explicitly required pages, navigation sections, legal/privacy pages (Privacy Policy, Terms, Cookie Notice), and URL preservation scope for redesigns.",
-      "applicable_project_types": ["Website"],
+      "applicable_project_types": ["website"],
       "default_priority": "Blocker",
       "extraction_hints": [
         "named pages or sections",
@@ -80,7 +80,7 @@
       "id": "features",
       "label": "Features",
       "description": "Interactive capabilities, multi-language/localization support, on-page SEO features, cookie/GDPR consent controls, and functional workflows.",
-      "applicable_project_types": ["Website"],
+      "applicable_project_types": ["website"],
       "default_priority": "Blocker",
       "extraction_hints": [
         "search, filtering, cart, booking, or contact forms",
@@ -99,7 +99,7 @@
       "id": "user_authentication",
       "label": "User Authentication",
       "description": "Account registration, login flows, member portals, and admin or staff access roles.",
-      "applicable_project_types": ["Website"],
+      "applicable_project_types": ["website"],
       "default_priority": "Important",
       "extraction_hints": [
         "sign up, login, or member portal",
@@ -117,9 +117,28 @@
       "id": "payment_gateway",
       "label": "Payment Gateway",
       "description": "Website customer checkout and payment processing only (conditional on transactional sites; not compulsory for informational/portfolio websites and distinct from freelancer billing).",
-      "applicable_project_types": ["Website"],
+      "applicable_project_types": ["website"],
       "default_priority": "Optional",
       "conditional_note": "Relevant only when the website sells products, takes paid bookings, or accepts online donations.",
+      "applicability_condition": {
+        "applicable_when": {
+          "any_of": [
+            "selling_products",
+            "paid_bookings",
+            "paid_subscriptions",
+            "online_donations"
+          ]
+        },
+        "not_applicable_when": {
+          "any_of": [
+            "purely_informational",
+            "portfolio",
+            "brochure",
+            "other_non_transactional_website"
+          ]
+        },
+        "unresolved_when": "transaction_type_cannot_be_determined"
+      },
       "extraction_hints": [
         "Stripe, PayPal, Razorpay, or credit card checkout",
         "recurring subscriptions or donations",
@@ -136,7 +155,7 @@
       "id": "design_direction",
       "label": "Design Direction",
       "description": "Visual style, brand guidelines, typography, color palette, Figma/mockup availability, and reference websites.",
-      "applicable_project_types": ["Website"],
+      "applicable_project_types": ["website"],
       "default_priority": "Important",
       "extraction_hints": [
         "brand guidelines or style guide",
@@ -154,7 +173,7 @@
       "id": "responsive_requirements",
       "label": "Responsive Requirements",
       "description": "Mobile, tablet, and desktop layout priorities, browser compatibility, and accessibility (WCAG) standards.",
-      "applicable_project_types": ["Website"],
+      "applicable_project_types": ["website"],
       "default_priority": "Important",
       "extraction_hints": [
         "mobile-first or responsive design",
@@ -172,7 +191,7 @@
       "id": "integrations",
       "label": "Integrations",
       "description": "Third-party services, analytics platforms (GA4, Tag Manager), CRM, email marketing, maps, or external APIs.",
-      "applicable_project_types": ["Website"],
+      "applicable_project_types": ["website"],
       "default_priority": "Important",
       "extraction_hints": [
         "Google Analytics, GA4, or tracking pixels",
@@ -190,7 +209,7 @@
       "id": "content_responsibility",
       "label": "Content Responsibility",
       "description": "Ownership and readiness of website copy, images, product catalogs, legal text, translated content, and content migration from an old site.",
-      "applicable_project_types": ["Website"],
+      "applicable_project_types": ["website"],
       "default_priority": "Important",
       "extraction_hints": [
         "who writes copy or supplies photos",
@@ -208,7 +227,7 @@
       "id": "technology_constraints",
       "label": "Technology Constraints",
       "description": "Required or prohibited frameworks, CMS platforms, SEO/migration constraints, or existing codebase dependencies.",
-      "applicable_project_types": ["Website"],
+      "applicable_project_types": ["website"],
       "default_priority": "Optional",
       "extraction_hints": [
         "Next.js, React, WordPress, Shopify, Webflow",
@@ -226,7 +245,7 @@
       "id": "hosting_and_deployment",
       "label": "Hosting and Deployment",
       "description": "Target hosting platform, domain registrar/DNS access, SSL, staging environment, and deployment handoff credentials.",
-      "applicable_project_types": ["Website"],
+      "applicable_project_types": ["website"],
       "default_priority": "Optional",
       "extraction_hints": [
         "Vercel, Netlify, AWS, cPanel, or managed hosting",
@@ -243,7 +262,7 @@
       "id": "timeline",
       "label": "Timeline",
       "description": "Target launch date, milestone deadlines, review windows, or hard event-driven dates.",
-      "applicable_project_types": ["Website"],
+      "applicable_project_types": ["website"],
       "default_priority": "Blocker",
       "extraction_hints": [
         "specific date or week count",
@@ -260,7 +279,7 @@
       "id": "budget",
       "label": "Budget",
       "description": "Client's allocated project budget range or cost ceiling (distinct from website customer checkout functionality).",
-      "applicable_project_types": ["Website"],
+      "applicable_project_types": ["website"],
       "default_priority": "Blocker",
       "extraction_hints": [
         "dollar/currency amount or range",
@@ -277,7 +296,7 @@
       "id": "maintenance",
       "label": "Maintenance",
       "description": "Post-launch support, content updates, backups, uptime monitoring, security patching, and handoff/training expectations.",
-      "applicable_project_types": ["Website"],
+      "applicable_project_types": ["website"],
       "default_priority": "Optional",
       "extraction_hints": [
         "ongoing maintenance or retainer",
