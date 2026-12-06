@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Figtree, Instrument_Serif, JetBrains_Mono } from "next/font/google";
+import { CustomCursor } from "@/components/intro/CustomCursor";
 import { TransitionShell } from "@/components/providers/TransitionShell";
 import { WorkspaceSessionProvider } from "@/context/WorkspaceSessionContext";
 import "./globals.css";
@@ -61,7 +62,10 @@ export default function RootLayout({
     >
       <body className="min-h-screen bg-[#0b0a0d] font-sans text-[#f3f1ee] antialiased">
         <WorkspaceSessionProvider>
-          <TransitionShell>{children}</TransitionShell>
+          <TransitionShell>
+            <CustomCursor />
+            {children}
+          </TransitionShell>
         </WorkspaceSessionProvider>
       </body>
     </html>

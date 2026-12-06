@@ -10,7 +10,7 @@ interface EvidenceSnippetProps {
 export function EvidenceSnippet({ originalText, finding }: EvidenceSnippetProps) {
   if (!finding.quote) {
     return (
-      <p className="mt-2 text-xs italic text-slate-500">
+      <p className="mt-2.5 text-xs italic text-[#B9B3B0]/80">
         No quote in original request (Missing requirement — no evidence fabricated).
       </p>
     );
@@ -37,28 +37,28 @@ export function EvidenceSnippet({ originalText, finding }: EvidenceSnippetProps)
       : "";
 
     return (
-      <div className="mt-2 rounded border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-slate-800">
-        <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-amber-900">
+      <div className="mt-2.5 min-w-0 rounded-r-md border-l-2 border-[#E5531B]/65 bg-white/[0.025] py-2.5 pl-3.5 pr-3 text-xs text-[#B9B3B0]">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-medium text-[#FFFFFF]">
           <span>{label ?? "Verified Evidence Quote"}</span>
           {hasOffsets && (
-            <span className="font-mono text-[10px] text-amber-700">
+            <span className="font-mono text-[10px] tracking-[0.04em] text-[#B9B3B0]/85">
               chars {start}–{end}
             </span>
           )}
         </div>
-        <p className="mt-1 leading-relaxed">
-          {before && <span className="text-slate-500">…{before}</span>}
-          <mark className="rounded bg-amber-200 px-1 py-0.5 font-medium text-slate-950">
+        <p className="mt-1.5 leading-relaxed wrap-anywhere">
+          {before && <span className="text-[#B9B3B0]/75">…{before}</span>}
+          <mark className="wrap-anywhere rounded bg-[#FF6A1A]/22 px-1.5 py-0.5 font-medium text-white">
             {quote}
           </mark>
-          {after && <span className="text-slate-500">{after}…</span>}
+          {after && <span className="text-[#B9B3B0]/75">{after}…</span>}
         </p>
       </div>
     );
   };
 
   return (
-    <div>
+    <div className="min-w-0">
       {renderContext(
         finding.quote,
         finding.quote_start,

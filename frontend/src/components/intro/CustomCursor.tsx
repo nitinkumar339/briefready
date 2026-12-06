@@ -23,6 +23,7 @@ const TAIL_LERP = 0.9;
 const TAPER_EDGE = 0.1;
 const CURSOR_CLASS = "has-navigate-cursor";
 const INTERACTIVE_SELECTOR = 'a, button, [role="button"], summary';
+const TEXT_INPUT_SELECTOR = "input, textarea, select";
 
 // Navigate icon silhouette matching Flaticon navigate_8088571 (up-left rounded dart)
 const NAV_VERTICES: Vec2[] = [
@@ -323,6 +324,7 @@ export function CustomCursor() {
     let lineWidthValue = 0.01;
     let trailOpacity = 0;
     let hoveringInteractive = false;
+    let hoveringTextInput = false;
     let hoverBlend = 0;
     let pressed = false;
     let scale = 1;
@@ -368,6 +370,7 @@ export function CustomCursor() {
       lineWidthValue = 0.01;
       trailOpacity = 0;
       hoveringInteractive = false;
+      hoveringTextInput = false;
       hoverBlend = 0;
       pressed = false;
       scale = 1;
@@ -495,6 +498,31 @@ export function CustomCursor() {
 
       const x = event.clientX;
       const y = event.clientY;
+      const isTextControl =
+        event.target instanceof Element &&
+        Boolean(event.target.closest(TEXT_INPUT_SELECTOR));
+
+      if (isTextControl) {
+        if (!hoveringTextInput) {
+          hoveringTextInput = true;
+          hoveringInteractive = false;
+          pressed = false;
+          stopLoop();
+          ctx.clearRect(0, 0, width, height);
+        }
+        target.x = x;
+        target.y = y;
+        prevPointer.x = x;
+        prevPointer.y = y;
+        return;
+      }
+
+      if (hoveringTextInput) {
+        hoveringTextInput = false;
+        if (initialized) {
+          snapCursor(x, y);
+        }
+      }
 
       if (!initialized) {
         initialized = true;
@@ -527,14 +555,20 @@ export function CustomCursor() {
         resetAndClear();
         return;
       }
-      if (!enabled || !active) return;
+      const isTextControl =
+        event.target instanceof Element &&
+        Boolean(event.target.closest(TEXT_INPUT_SELECTOR));
+      if (!enabled || !active || hoveringTextInput || isTextControl) return;
       pressed = true;
       wakeLoop();
     };
 
-    const onPointerUp = () => {
-      if (!enabled || !active) return;
+    const onPointerUp = (event: PointerEvent) => {
+      const isTextControl =
+        event.target instanceof Element &&
+        Boolean(event.target.closest(TEXT_INPUT_SELECTOR));
       pressed = false;
+      if (!enabled || !active || hoveringTextInput || isTextControl) return;
       wakeLoop();
     };
 
