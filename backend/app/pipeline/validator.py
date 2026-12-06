@@ -1,14 +1,17 @@
 """Stage 5 — Deterministic Validator (Ordinary Python).
 
 Enforces all epistemic safety guarantees:
-- Verifies quotes against the original input and computes character offsets.
+- Verifies quotes against exact source texts (original_request and client_answer)
+  and computes zero-based, end-exclusive character offsets.
 - Rejects unsupported Confirmed and Unclear findings.
 - Converts vague quoted requirements into Unclear using vague_terms.json.
 - Separates website customer payment gateways from freelancer billing terms.
-- Merges duplicate findings for the same parameter.
-- Detects conflicting statements using validation_rules.json and generates
-  Conflict findings ONLY inside this module.
-- Ensures Missing findings never fabricate quotes.
+- Merges duplicate findings for the same parameter while preserving all evidence.
+- Detects conflicting statements across original_text and client_answers using
+  validation_rules.json and generates Conflict findings ONLY inside this module.
+- Ensures Missing findings never fabricate quotes or evidence.
+- Revalidates previous_findings (including ambiguity-safe legacy quote migration),
+  preserves stable finding IDs, and tracks ResolutionMetadata history.
 """
 
 from __future__ import annotations
@@ -17,7 +20,14 @@ import re
 
 from app.knowledge_base import load_kb_file
 from app.pipeline.parameter_selector import ParameterSpec
-from app.schemas.analysis import Finding
+from app.schemas.analysis import (
+    ClientAnswer,
+    Evidence,
+    Finding,
+    ResolutionEvent,
+    ResolutionMetadata,
+    ResolutionSource,
+)
 
 
 def find_quote_offsets(
@@ -88,60 +98,479 @@ def _is_freelancer_payment_term(quote: str) -> bool:
 
 def _find_keyword_span(
     keywords: list[str],
-    original_text: str,
+    source_text: str,
+    exclude_span: tuple[int, int] | None = None,
 ) -> tuple[str, int, int] | None:
-    """Find the first matching keyword/phrase span in `original_text`."""
-    lower_text = original_text.lower()
+    """Find the first matching keyword/phrase span in `source_text`, skipping overlaps."""
+    lower_text = source_text.lower()
     for kw in keywords:
         kw_clean = kw.strip().lower()
         if not kw_clean:
             continue
-        match = re.search(rf"\b{re.escape(kw_clean)}\b", lower_text)
-        if match:
+        for match in re.finditer(rf"\b{re.escape(kw_clean)}\b", lower_text):
             start, end = match.span()
-            return original_text[start:end], start, end
+            if exclude_span is not None:
+                ex_start, ex_end = exclude_span
+                if not (end <= ex_start or start >= ex_end):
+                    continue
+            return source_text[start:end], start, end
     return None
+
+
+def _find_keyword_evidence(
+    keywords: list[str],
+    sources: list[tuple[str, str, str]],
+    exclude: Evidence | None = None,
+) -> Evidence | None:
+    """Find the first matching keyword span across ordered `(source, source_id, text)` entries."""
+    for src_type, src_id, src_text in sources:
+        ex_span = (
+            (exclude.quote_start, exclude.quote_end)
+            if exclude is not None and exclude.source == src_type and exclude.source_id == src_id
+            else None
+        )
+        span = _find_keyword_span(keywords, src_text, exclude_span=ex_span)
+        if span is not None:
+            matched, start, end = span
+            return Evidence(
+                source=src_type,  # type: ignore[arg-type]
+                source_id=src_id,
+                quote=matched,
+                quote_start=start,
+                quote_end=end,
+            )
+    return None
+
+
+def _legacy_quote_fields(evidence: list[Evidence]) -> dict[str, object]:
+    """Dual-write evidence[0..1] into legacy flat quote fields for backward compatibility."""
+    first = evidence[0] if len(evidence) >= 1 else None
+    second = evidence[1] if len(evidence) >= 2 else None
+    return {
+        "quote": first.quote if first else None,
+        "quote_start": first.quote_start if first else None,
+        "quote_end": first.quote_end if first else None,
+        "quote_2": second.quote if second else None,
+        "quote_2_start": second.quote_start if second else None,
+        "quote_2_end": second.quote_end if second else None,
+    }
+
+
+def _dedupe_evidence(items: list[Evidence]) -> list[Evidence]:
+    """Deduplicate verified Evidence objects while preserving insertion order."""
+    seen: set[tuple[str, str, int, int]] = set()
+    unique: list[Evidence] = []
+    for ev in items:
+        key = (ev.source, ev.source_id, ev.quote_start, ev.quote_end)
+        if key not in seen:
+            seen.add(key)
+            unique.append(ev)
+    return unique
+
+
+def _verify_evidence_item(
+    ev: Evidence,
+    original_text: str,
+    answer_by_id: dict[str, ClientAnswer],
+) -> Evidence | None:
+    """Revalidate an Evidence object against its referenced source text."""
+    if ev.source == "original_request":
+        if ev.source_id != "original_request":
+            return None
+        source_text = original_text
+        expected_id = "original_request"
+    else:
+        ans = answer_by_id.get(ev.source_id)
+        if ans is None:
+            return None
+        source_text = ans.text
+        expected_id = ans.answer_id
+
+    if (
+        0 <= ev.quote_start < ev.quote_end <= len(source_text)
+        and source_text[ev.quote_start : ev.quote_end].lower() == ev.quote.lower()
+    ):
+        matched = source_text[ev.quote_start : ev.quote_end]
+        return Evidence(
+            source=ev.source,
+            source_id=expected_id,
+            quote=matched,
+            quote_start=ev.quote_start,
+            quote_end=ev.quote_end,
+        )
+
+    located = find_quote_offsets(ev.quote, source_text)
+    if located is None:
+        return None
+    matched, start, end = located
+    return Evidence(
+        source=ev.source,
+        source_id=expected_id,
+        quote=matched,
+        quote_start=start,
+        quote_end=end,
+    )
+
+
+def _locate_raw_quote_evidence(
+    quote: str | None,
+    quote_start: int | None,
+    quote_end: int | None,
+    parameter_id: str,
+    original_text: str,
+    answers_by_param: dict[str, list[ClientAnswer]],
+    all_answers: list[ClientAnswer],
+) -> Evidence | None:
+    """Verify a raw quote string against original_text or client_answers."""
+    if not quote:
+        return None
+
+    cleaned = quote.strip().strip("\"'")
+    if not cleaned:
+        return None
+
+    # Candidate client answers: prefer answers matching parameter_id, then any remaining
+    param_answers = answers_by_param.get(parameter_id, [])
+    other_answers = [a for a in all_answers if a.parameter_id != parameter_id]
+    ordered_sources: list[tuple[str, str, str]] = [
+        ("original_request", "original_request", original_text),
+        *[("client_answer", a.answer_id, a.text) for a in param_answers],
+        *[("client_answer", a.answer_id, a.text) for a in other_answers],
+    ]
+
+    # If offsets are supplied and uniquely verify a slice, prefer that source
+    if quote_start is not None and quote_end is not None and 0 <= quote_start < quote_end:
+        offset_matches: list[Evidence] = []
+        for src_type, src_id, src_text in ordered_sources:
+            if quote_end <= len(src_text) and src_text[quote_start:quote_end].lower() == cleaned.lower():
+                offset_matches.append(
+                    Evidence(
+                        source=src_type,  # type: ignore[arg-type]
+                        source_id=src_id,
+                        quote=src_text[quote_start:quote_end],
+                        quote_start=quote_start,
+                        quote_end=quote_end,
+                    )
+                )
+        if len(offset_matches) == 1:
+            return offset_matches[0]
+
+    for src_type, src_id, src_text in ordered_sources:
+        located = find_quote_offsets(cleaned, src_text)
+        if located is not None:
+            matched, start, end = located
+            return Evidence(
+                source=src_type,  # type: ignore[arg-type]
+                source_id=src_id,
+                quote=matched,
+                quote_start=start,
+                quote_end=end,
+            )
+
+    return None
+
+
+def _migrate_legacy_quotes(
+    prev: Finding,
+    original_text: str,
+    all_answers: list[ClientAnswer],
+    out_warnings: list[str],
+) -> list[Evidence]:
+    """Migrate flat quote/quote_2 on a legacy previous_finding with ambiguity protection."""
+    all_sources: list[tuple[str, str, str]] = [
+        ("original_request", "original_request", original_text),
+        *[("client_answer", a.answer_id, a.text) for a in all_answers],
+    ]
+    candidates = [
+        (prev.quote, prev.quote_start, prev.quote_end),
+        (prev.quote_2, prev.quote_2_start, prev.quote_2_end),
+    ]
+    verified: list[Evidence] = []
+
+    for l_quote, l_start, l_end in candidates:
+        if not l_quote or not l_quote.strip().strip("\"'"):
+            continue
+        cleaned = l_quote.strip().strip("\"'")
+
+        matches: list[Evidence] = []
+        for src_type, src_id, src_text in all_sources:
+            located = find_quote_offsets(cleaned, src_text)
+            if located is not None:
+                matched, start, end = located
+                matches.append(
+                    Evidence(
+                        source=src_type,  # type: ignore[arg-type]
+                        source_id=src_id,
+                        quote=matched,
+                        quote_start=start,
+                        quote_end=end,
+                    )
+                )
+
+        if len(matches) == 1:
+            verified.append(matches[0])
+            continue
+
+        if len(matches) == 0:
+            out_warnings.append(
+                f"Rejected unverifiable legacy quote '{cleaned}' for '{prev.parameter_id}'."
+            )
+            continue
+
+        # Multiple sources matched: check whether legacy offsets uniquely disambiguate
+        if l_start is not None and l_end is not None and 0 <= l_start < l_end:
+            offset_matches = [
+                Evidence(
+                    source=src_type,  # type: ignore[arg-type]
+                    source_id=src_id,
+                    quote=src_text[l_start:l_end],
+                    quote_start=l_start,
+                    quote_end=l_end,
+                )
+                for src_type, src_id, src_text in all_sources
+                if l_end <= len(src_text) and src_text[l_start:l_end].lower() == cleaned.lower()
+            ]
+            if len(offset_matches) == 1:
+                verified.append(offset_matches[0])
+                continue
+
+        out_warnings.append(
+            f"Rejected ambiguous legacy quote '{cleaned}' for '{prev.parameter_id}' (matched multiple sources)."
+        )
+
+    return _dedupe_evidence(verified)
+
+
+def _revalidate_previous_finding(
+    prev: Finding,
+    original_text: str,
+    answer_by_id: dict[str, ClientAnswer],
+    all_answers: list[ClientAnswer],
+    out_warnings: list[str],
+) -> list[Evidence]:
+    """Revalidate all evidence (or legacy quotes) carried by a previous_finding."""
+    if prev.evidence:
+        verified: list[Evidence] = []
+        for ev in prev.evidence:
+            checked = _verify_evidence_item(ev, original_text, answer_by_id)
+            if checked is None:
+                out_warnings.append(
+                    f"Dropped unverifiable previous {ev.source} evidence '{ev.quote}' for '{prev.parameter_id}' (source_id='{ev.source_id}')."
+                )
+            else:
+                verified.append(checked)
+        return _dedupe_evidence(verified)
+
+    if prev.quote or prev.quote_2:
+        return _migrate_legacy_quotes(prev, original_text, all_answers, out_warnings)
+
+    return []
+
+
+def _apply_evidence_rules(
+    parameter_id: str,
+    initial_status: str,
+    initial_reason: str,
+    initial_vague_term: str | None,
+    evidence: list[Evidence],
+) -> tuple[str, str, str | None]:
+    """Apply payment separation and vague-term checks across all verified evidence."""
+    status = initial_status
+    reason = initial_reason
+    vague_term = initial_vague_term
+
+    for ev in evidence:
+        if parameter_id == "payment_gateway" and _is_freelancer_payment_term(ev.quote):
+            status = "Unclear"
+            note = "(Quote appears to refer to freelancer-client billing rather than website customer payment processing.)"
+            if note not in reason:
+                reason = f"{reason} {note}".strip()
+
+        vague_hit = _detect_vague_term(ev.quote)
+        if vague_hit is not None:
+            term, definition = vague_hit
+            vague_term = vague_term or term
+            if status == "Confirmed":
+                status = "Unclear"
+                flag = f"Flagged vague term '{term}': {definition}"
+                if flag not in reason:
+                    reason = f"{reason} {flag}".strip()
+
+    return status, reason, vague_term
+
+
+def _deterministic_conflict_id(pair: dict[str, object]) -> tuple[str, str]:
+    """Compute a stable, order-independent `(finding_id, rule_key)` for a conflict rule."""
+    rule_id = str(pair.get("id", "")).strip()
+    if rule_id:
+        return f"conflict:{rule_id}", rule_id
+    p_a = str(pair.get("parameter_a", "features"))
+    p_b = str(pair.get("parameter_b", "features"))
+    sorted_pair = sorted([p_a, p_b])
+    key = f"{sorted_pair[0]}:{sorted_pair[1]}"
+    return f"conflict:{key}", key
+
+
+def _match_previous_ordinary(
+    parameter_id: str,
+    candidate_id: str,
+    prev_ordinary: list[Finding],
+) -> Finding | None:
+    """Match a previous ordinary finding: exact finding_id first, then parameter_id."""
+    if candidate_id:
+        for prev in prev_ordinary:
+            if prev.finding_id and prev.finding_id == candidate_id:
+                return prev
+    for prev in prev_ordinary:
+        if prev.parameter_id == parameter_id:
+            return prev
+    return None
+
+
+def _match_previous_conflict(
+    conflict_id: str,
+    param_a: str,
+    param_b: str,
+    prev_conflicts: list[Finding],
+) -> Finding | None:
+    """Match a previous conflict finding: exact finding_id first, then sorted parameter pair."""
+    for prev in prev_conflicts:
+        if prev.finding_id and prev.finding_id == conflict_id:
+            return prev
+    target_pair = sorted([param_a, param_b])
+    pair_id = f"conflict:{target_pair[0]}:{target_pair[1]}"
+    for prev in prev_conflicts:
+        if prev.finding_id and prev.finding_id == pair_id:
+            return prev
+    return None
+
+
+def _build_resolution(
+    prev: Finding | None,
+    new_status: str,
+    evidence: list[Evidence],
+    reason: str,
+    conflict_rule_key: str | None = None,
+) -> ResolutionMetadata | None:
+    """Compute updated ResolutionMetadata and append ResolutionEvent on status changes."""
+    if prev is None:
+        return None
+
+    history = list(prev.resolution.history) if prev.resolution else []
+    prev_status = prev.status
+
+    if prev_status == new_status:
+        if new_status == "Confirmed":
+            return prev.resolution
+        return ResolutionMetadata(state="unresolved", history=history)
+
+    # Determine transition source attribution
+    ev_source: ResolutionSource
+    ev_source_id: str
+    ev_idx: int | None
+    if new_status == "Conflict":
+        ev_source = "conflict_rule"
+        ev_source_id = conflict_rule_key or "conflict_rule"
+        ev_idx = None
+        explanation = reason
+    elif evidence:
+        ev0 = evidence[0]
+        ev_source = ev0.source
+        ev_source_id = ev0.source_id
+        ev_idx = 0
+        if new_status == "Confirmed":
+            explanation = f"Resolved via verified {ev0.source} evidence '{ev0.source_id}'."
+        else:
+            explanation = f"Transitioned from {prev_status} to {new_status} via {ev0.source} '{ev0.source_id}': {reason}"
+    else:
+        ev_source = "validator"
+        ev_source_id = "validator"
+        ev_idx = None
+        explanation = f"Transitioned from {prev_status} to {new_status}: {reason}"
+
+    if prev_status in ("Missing", "Unclear", "Conflict") and new_status == "Confirmed" and evidence:
+        new_state = "resolved"
+    elif prev_status == "Confirmed" and new_status in ("Missing", "Unclear", "Conflict"):
+        new_state = "reopened"
+    else:
+        new_state = "unresolved"
+
+    history.append(
+        ResolutionEvent(
+            previous_status=prev_status,  # type: ignore[arg-type]
+            new_status=new_status,  # type: ignore[arg-type]
+            source=ev_source,
+            source_id=ev_source_id,
+            evidence_index=ev_idx,
+            explanation=explanation,
+        )
+    )
+    return ResolutionMetadata(state=new_state, history=history)  # type: ignore[arg-type]
 
 
 def _detect_conflicts(
     original_text: str,
+    client_answers: list[ClientAnswer],
     param_map: dict[str, ParameterSpec],
+    prev_conflicts: list[Finding],
 ) -> list[Finding]:
     """Detect conflicting statements deterministically from validation_rules.json."""
     rules = load_kb_file("validation_rules.json")
     conflicts: list[Finding] = []
+    sources: list[tuple[str, str, str]] = [
+        ("original_request", "original_request", original_text),
+        *[("client_answer", ans.answer_id, ans.text) for ans in client_answers],
+    ]
 
     for pair in rules.get("conflict_pairs", []):
-        span_a = _find_keyword_span(pair.get("keywords_a", []), original_text)
-        span_b = _find_keyword_span(pair.get("keywords_b", []), original_text)
-        if not span_a or not span_b:
+        ev_a = _find_keyword_evidence(pair.get("keywords_a", []), sources)
+        if ev_a is None:
+            continue
+        ev_b = _find_keyword_evidence(pair.get("keywords_b", []), sources, exclude=ev_a)
+        if ev_b is None:
             continue
 
-        quote_1, start_1, end_1 = span_a
-        quote_2, start_2, end_2 = span_b
-        if start_1 == start_2 and end_1 == end_2:
+        if (
+            ev_a.source == ev_b.source
+            and ev_a.source_id == ev_b.source_id
+            and ev_a.quote_start == ev_b.quote_start
+            and ev_a.quote_end == ev_b.quote_end
+        ):
             continue
 
-        param_id = pair.get("parameter_a", "features")
+        param_id = str(pair.get("parameter_a", "features"))
+        param_b = str(pair.get("parameter_b", "features"))
         spec = param_map.get(param_id)
         label = spec.label if spec else param_id.replace("_", " ").title()
         applicability = spec.applicability if spec else "Applicable"
+        reason = str(pair.get("reason", "Conflicting requirements detected in the request."))
+
+        conflict_id, rule_key = _deterministic_conflict_id(pair)
+        prev = _match_previous_conflict(conflict_id, param_id, param_b, prev_conflicts)
+        final_id = prev.finding_id if (prev and prev.finding_id) else conflict_id
+
+        evidence = [ev_a, ev_b]
+        resolution = _build_resolution(
+            prev=prev,
+            new_status="Conflict",
+            evidence=evidence,
+            reason=reason,
+            conflict_rule_key=rule_key,
+        )
 
         conflicts.append(
             Finding(
+                finding_id=final_id,
                 parameter_id=param_id,
                 label=label,
                 status="Conflict",
-                quote=quote_1,
-                quote_start=start_1,
-                quote_end=end_1,
-                quote_2=quote_2,
-                quote_2_start=start_2,
-                quote_2_end=end_2,
-                reason=pair.get("reason", "Conflicting requirements detected in the request."),
+                evidence=evidence,
+                resolution=resolution,
+                reason=reason,
                 priority="Blocker",
                 applicability=applicability,
                 vague_term=None,
+                **_legacy_quote_fields(evidence),  # type: ignore[arg-type]
             )
         )
 
@@ -153,12 +582,37 @@ def validate_findings(
     raw_findings: list[Finding],
     parameter_specs: list[ParameterSpec],
     warnings: list[str] | None = None,
+    *,
+    client_answers: list[ClientAnswer] | None = None,
+    previous_findings: list[Finding] | None = None,
 ) -> tuple[list[Finding], list[str]]:
     """Run deterministic validation on Stage 4 findings and return `(findings, warnings)`."""
     out_warnings = list(warnings or [])
     param_map = {spec.id: spec for spec in parameter_specs}
 
-    # 1. Verify quotes, reject unsupported Confirmed/Unclear, check vague terms & payment separation
+    all_answers = list(client_answers or [])
+    answer_by_id: dict[str, ClientAnswer] = {}
+    answers_by_param: dict[str, list[ClientAnswer]] = {}
+    for ans in all_answers:
+        if ans.answer_id not in answer_by_id:
+            answer_by_id[ans.answer_id] = ans
+            answers_by_param.setdefault(ans.parameter_id, []).append(ans)
+        else:
+            out_warnings.append(f"Duplicate answer_id '{ans.answer_id}' ignored in validator.")
+
+    prev_list = list(previous_findings or [])
+    prev_ordinary = [f for f in prev_list if f.status != "Conflict"]
+    prev_conflicts = [f for f in prev_list if f.status == "Conflict"]
+
+    # Revalidate previous ordinary findings first (never blindly trusted)
+    revalidated_prev_by_param: dict[str, tuple[Finding, list[Evidence]]] = {}
+    for prev in prev_ordinary:
+        surviving_ev = _revalidate_previous_finding(
+            prev, original_text, answer_by_id, all_answers, out_warnings
+        )
+        revalidated_prev_by_param[prev.parameter_id] = (prev, surviving_ev)
+
+    # 1. Verify quotes/evidence on raw_findings, reject unsupported Confirmed/Unclear
     verified_by_param: dict[str, list[Finding]] = {}
 
     for finding in raw_findings:
@@ -175,123 +629,216 @@ def validate_findings(
         priority = spec.default_priority if spec else finding.priority
 
         if finding.status in ("Confirmed", "Unclear"):
-            located = find_quote_offsets(finding.quote, original_text)
-            if located is None:
+            verified_ev: list[Evidence] = []
+
+            if finding.evidence:
+                for ev in finding.evidence:
+                    checked = _verify_evidence_item(ev, original_text, answer_by_id)
+                    if checked is None:
+                        out_warnings.append(
+                            f"Rejected unsupported {finding.status} evidence '{ev.quote}' for '{finding.parameter_id}'."
+                        )
+                    else:
+                        verified_ev.append(checked)
+            else:
+                ev1 = _locate_raw_quote_evidence(
+                    finding.quote,
+                    finding.quote_start,
+                    finding.quote_end,
+                    finding.parameter_id,
+                    original_text,
+                    answers_by_param,
+                    all_answers,
+                )
+                if ev1 is not None:
+                    verified_ev.append(ev1)
+                if finding.quote_2:
+                    ev2 = _locate_raw_quote_evidence(
+                        finding.quote_2,
+                        finding.quote_2_start,
+                        finding.quote_2_end,
+                        finding.parameter_id,
+                        original_text,
+                        answers_by_param,
+                        all_answers,
+                    )
+                    if ev2 is not None:
+                        verified_ev.append(ev2)
+
+            verified_ev = _dedupe_evidence(verified_ev)
+            if not verified_ev:
                 out_warnings.append(
                     f"Rejected unsupported {finding.status} finding for '{finding.parameter_id}' (quote not found in original text)."
                 )
                 continue
 
-            matched_quote, q_start, q_end = located
-            status = finding.status
-            reason = finding.reason
-            vague_term = finding.vague_term
-
-            # Check freelancer billing vs customer payment gateway separation
-            if finding.parameter_id == "payment_gateway" and _is_freelancer_payment_term(matched_quote):
-                status = "Unclear"
-                reason = (
-                    f"{reason} (Quote appears to refer to freelancer-client billing rather than website customer payment processing.)"
-                ).strip()
-
-            # Check vague terms against knowledge base
-            vague_hit = _detect_vague_term(matched_quote)
-            if vague_hit is not None:
-                term, definition = vague_hit
-                vague_term = term
-                if status == "Confirmed":
-                    status = "Unclear"
-                    reason = f"{reason} Flagged vague term '{term}': {definition}".strip()
+            status, reason, vague_term = _apply_evidence_rules(
+                finding.parameter_id,
+                finding.status,
+                finding.reason,
+                finding.vague_term,
+                verified_ev,
+            )
 
             updated = finding.model_copy(
                 update={
                     "label": label,
                     "status": status,
-                    "quote": matched_quote,
-                    "quote_start": q_start,
-                    "quote_end": q_end,
+                    "evidence": verified_ev,
                     "reason": reason,
                     "priority": priority,
                     "applicability": applicability,
                     "vague_term": vague_term,
+                    **_legacy_quote_fields(verified_ev),
                 }
             )
             verified_by_param.setdefault(finding.parameter_id, []).append(updated)
 
         elif finding.status == "Missing":
-            # Missing findings must never contain fabricated quotes
+            # Missing findings must never contain fabricated quotes or evidence
             updated = finding.model_copy(
                 update={
                     "label": label,
-                    "quote": None,
-                    "quote_start": None,
-                    "quote_end": None,
-                    "quote_2": None,
-                    "quote_2_start": None,
-                    "quote_2_end": None,
+                    "evidence": [],
                     "priority": priority,
                     "applicability": applicability,
                     "vague_term": None,
+                    **_legacy_quote_fields([]),
                 }
             )
             verified_by_param.setdefault(finding.parameter_id, []).append(updated)
+
+    # Carry forward revalidated previous findings that have surviving verified evidence
+    # when raw_findings did not emit a finding for that parameter_id.
+    for param_id, (prev, surviving_ev) in revalidated_prev_by_param.items():
+        if param_id in verified_by_param:
+            continue
+        spec = param_map.get(param_id)
+        if spec is not None and spec.applicability != "Applicable":
+            continue
+        if prev.status in ("Confirmed", "Unclear") and surviving_ev:
+            status, reason, vague_term = _apply_evidence_rules(
+                param_id,
+                prev.status,
+                prev.reason,
+                prev.vague_term,
+                surviving_ev,
+            )
+            carried = prev.model_copy(
+                update={
+                    "label": spec.label if spec else prev.label,
+                    "status": status,
+                    "evidence": surviving_ev,
+                    "reason": reason,
+                    "priority": spec.default_priority if spec else prev.priority,
+                    "applicability": spec.applicability if spec else prev.applicability,
+                    "vague_term": vague_term,
+                    **_legacy_quote_fields(surviving_ev),
+                }
+            )
+            verified_by_param.setdefault(param_id, []).append(carried)
 
     # 2. Merge duplicate findings for the same parameter
     merged_findings: list[Finding] = []
     for param_id, group in verified_by_param.items():
         if len(group) == 1:
-            merged_findings.append(group[0])
-            continue
-
-        # Conservative merge: Unclear > Confirmed > Missing
-        unclear_items = [f for f in group if f.status == "Unclear"]
-        confirmed_items = [f for f in group if f.status == "Confirmed"]
-        missing_items = [f for f in group if f.status == "Missing"]
-
-        if unclear_items:
-            primary = unclear_items[0]
-            others = [f for f in (unclear_items[1:] + confirmed_items) if f.quote != primary.quote]
-        elif confirmed_items:
-            primary = confirmed_items[0]
-            others = [f for f in confirmed_items[1:] if f.quote != primary.quote]
+            merged = group[0]
         else:
-            primary = missing_items[0]
-            others = []
+            # Conservative merge: Unclear > Confirmed > Missing, except when a
+            # verified non-vague Confirmed client_answer clarifies an original_request Unclear.
+            unclear_items = [f for f in group if f.status == "Unclear"]
+            confirmed_items = [f for f in group if f.status == "Confirmed"]
+            missing_items = [f for f in group if f.status == "Missing"]
 
-        combined_reasons = " ".join(dict.fromkeys(f.reason for f in group if f.reason))
-        second = others[0] if others else None
-        merged = primary.model_copy(
-            update={
-                "reason": combined_reasons,
-                "quote_2": second.quote if second else primary.quote_2,
-                "quote_2_start": second.quote_start if second else primary.quote_2_start,
-                "quote_2_end": second.quote_end if second else primary.quote_2_end,
-                "vague_term": primary.vague_term or next((f.vague_term for f in group if f.vague_term), None),
-            }
+            client_confirmed = [
+                f
+                for f in confirmed_items
+                if any(ev.source == "client_answer" for ev in f.evidence)
+            ]
+            all_unclear_from_original = bool(unclear_items) and all(
+                bool(f.evidence) and all(ev.source == "original_request" for ev in f.evidence)
+                for f in unclear_items
+            )
+
+            if unclear_items and client_confirmed and all_unclear_from_original:
+                primary = client_confirmed[0]
+                other_confirmed = [f for f in confirmed_items if f not in client_confirmed]
+                evidence_pool = [
+                    ev
+                    for f in (client_confirmed + other_confirmed + unclear_items)
+                    for ev in f.evidence
+                ]
+            elif unclear_items:
+                primary = unclear_items[0]
+                evidence_pool = [ev for f in (unclear_items + confirmed_items) for ev in f.evidence]
+            elif confirmed_items:
+                primary = confirmed_items[0]
+                evidence_pool = [ev for f in confirmed_items for ev in f.evidence]
+            else:
+                primary = missing_items[0]
+                evidence_pool = []
+
+            combined_evidence = _dedupe_evidence(evidence_pool)
+            combined_reasons = " ".join(dict.fromkeys(f.reason for f in group if f.reason))
+            vague_term = (
+                None
+                if primary.status == "Confirmed"
+                else (primary.vague_term or next((f.vague_term for f in group if f.vague_term), None))
+            )
+            merged = primary.model_copy(
+                update={
+                    "evidence": combined_evidence,
+                    "reason": combined_reasons,
+                    "vague_term": vague_term,
+                    **_legacy_quote_fields(combined_evidence),
+                }
+            )
+
+        candidate_id = merged.finding_id or f"finding:{param_id}"
+        prev_match = _match_previous_ordinary(param_id, candidate_id, prev_ordinary)
+        final_id = prev_match.finding_id if (prev_match and prev_match.finding_id) else candidate_id
+        resolution = _build_resolution(
+            prev=prev_match,
+            new_status=merged.status,
+            evidence=merged.evidence,
+            reason=merged.reason,
         )
-        merged_findings.append(merged)
+        merged_findings.append(
+            merged.model_copy(update={"finding_id": final_id, "resolution": resolution})
+        )
 
     # 3. Ensure every Applicable parameter without a finding is marked Missing
     present_params = {f.parameter_id for f in merged_findings}
     for spec in parameter_specs:
         if spec.applicability == "Applicable" and spec.id not in present_params:
+            candidate_id = f"finding:{spec.id}"
+            prev_match = _match_previous_ordinary(spec.id, candidate_id, prev_ordinary)
+            final_id = prev_match.finding_id if (prev_match and prev_match.finding_id) else candidate_id
+            reason = f"{spec.label} was not specified in the project request."
+            resolution = _build_resolution(
+                prev=prev_match,
+                new_status="Missing",
+                evidence=[],
+                reason=reason,
+            )
             merged_findings.append(
                 Finding(
+                    finding_id=final_id,
                     parameter_id=spec.id,
                     label=spec.label,
                     status="Missing",
-                    quote=None,
-                    quote_start=None,
-                    quote_end=None,
-                    reason=f"{spec.label} was not specified in the project request.",
+                    evidence=[],
+                    resolution=resolution,
+                    reason=reason,
                     priority=spec.default_priority,
                     applicability=spec.applicability,
                     vague_term=None,
+                    **_legacy_quote_fields([]),  # type: ignore[arg-type]
                 )
             )
 
-    # 4. Detect conflicts deterministically and append Conflict findings
-    conflicts = _detect_conflicts(original_text, param_map)
+    # 4. Detect conflicts deterministically across original_text and client_answers
+    conflicts = _detect_conflicts(original_text, all_answers, param_map, prev_conflicts)
     merged_findings.extend(conflicts)
 
     return merged_findings, out_warnings

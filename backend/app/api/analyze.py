@@ -40,6 +40,7 @@ async def analyze_endpoint(payload: AnalyzeRequest) -> AnalysisResult | JSONResp
         return await analyze_project_request(
             text=payload.text,
             client_answers=payload.client_answers,
+            previous_findings=payload.previous_findings,
         )
     except LLMModelNotFoundError as exc:
         return JSONResponse(

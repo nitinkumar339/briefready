@@ -29,8 +29,10 @@ class _FakeLLMClient:
     def __init__(self, fail_status_labeler: bool = False) -> None:
         self.fail_status_labeler = fail_status_labeler
         self.status_attempts = 0
+        self.prompts_seen: list[tuple[str, str]] = []
 
     async def generate_json(self, prompt: str, schema, system_prompt: str = ""):
+        self.prompts_seen.append((schema.__name__, prompt))
         if schema is ClassificationOutput:
             return ClassificationOutput(
                 domain="Software & Technology",
@@ -40,63 +42,117 @@ class _FakeLLMClient:
             )
 
         if schema is ExtractionOutput:
-            statements = [
-                ExtractedStatement(
-                    parameter_id="website_type",
-                    quote="e-commerce website",
-                    summary="Client wants an e-commerce website.",
-                ),
-                ExtractedStatement(
-                    parameter_id="payment_gateway",
-                    quote="online payments",
-                    summary="Needs online payments.",
-                ),
-            ]
-            if "timeline:" in prompt.lower():
-                statements.append(
-                    ExtractedStatement(
-                        parameter_id="timeline",
-                        quote="Launch in 6 weeks",
-                        summary="Client answered 6 weeks.",
-                    )
+            if "Launch in 6 weeks" in prompt:
+                return ExtractionOutput(
+                    statements=[
+                        ExtractedStatement(
+                            parameter_id="timeline",
+                            quote="Launch in 6 weeks",
+                            summary="Client answered 6 weeks.",
+                        )
+                    ]
                 )
-            return ExtractionOutput(statements=statements)
+            if "Contact form" in prompt:
+                return ExtractionOutput(
+                    statements=[
+                        ExtractedStatement(
+                            parameter_id="features",
+                            quote="Contact form",
+                            summary="Needs contact form.",
+                        )
+                    ]
+                )
+            if "Blog section" in prompt:
+                return ExtractionOutput(
+                    statements=[
+                        ExtractedStatement(
+                            parameter_id="features",
+                            quote="Blog section",
+                            summary="Needs blog section.",
+                        )
+                    ]
+                )
+
+            return ExtractionOutput(
+                statements=[
+                    ExtractedStatement(
+                        parameter_id="website_type",
+                        quote="e-commerce website",
+                        summary="Client wants an e-commerce website.",
+                    ),
+                    ExtractedStatement(
+                        parameter_id="payment_gateway",
+                        quote="online payments",
+                        summary="Needs online payments.",
+                    ),
+                ]
+            )
 
         if schema is StatusLabelerOutput:
             self.status_attempts += 1
             if self.fail_status_labeler:
                 raise LLMInvalidResponseError("Malformed status labeler output.")
 
-            findings = [
-                LabeledFindingDraft(
-                    parameter_id="website_type",
-                    label="Website Type",
-                    status="Confirmed",
-                    quote="e-commerce website",
-                    reason="Explicitly requested.",
-                    priority="Blocker",
-                ),
-                LabeledFindingDraft(
-                    parameter_id="payment_gateway",
-                    label="Payment Gateway",
-                    status="Unclear",
-                    quote="online payments",
-                    reason="Payment provider not specified.",
-                    priority="Important",
-                ),
-            ]
-            if "timeline:" in prompt.lower():
-                findings.append(
-                    LabeledFindingDraft(
-                        parameter_id="timeline",
-                        label="Timeline",
-                        status="Confirmed",
-                        quote="Launch in 6 weeks",
-                        reason="Confirmed via client clarification.",
-                        priority="Blocker",
-                    )
+            if "Launch in 6 weeks" in prompt:
+                return StatusLabelerOutput(
+                    findings=[
+                        LabeledFindingDraft(
+                            parameter_id="timeline",
+                            label="Timeline",
+                            status="Confirmed",
+                            quote="Launch in 6 weeks",
+                            reason="Confirmed via client clarification.",
+                            priority="Blocker",
+                        )
+                    ]
                 )
-            return StatusLabelerOutput(findings=findings)
+            if "Contact form" in prompt:
+                return StatusLabelerOutput(
+                    findings=[
+                        LabeledFindingDraft(
+                            parameter_id="features",
+                            label="Features",
+                            status="Confirmed",
+                            quote="Contact form",
+                            reason="Feature clarified.",
+                            priority="Blocker",
+                        )
+                    ]
+                )
+            if "Blog section" in prompt:
+                return StatusLabelerOutput(
+                    findings=[
+                        LabeledFindingDraft(
+                            parameter_id="features",
+                            label="Features",
+                            status="Confirmed",
+                            quote="Blog section",
+                            reason="Feature clarified.",
+                            priority="Blocker",
+                        )
+                    ]
+                )
+
+            return StatusLabelerOutput(
+                findings=[
+                    LabeledFindingDraft(
+                        parameter_id="website_type",
+                        label="Website Type",
+                        status="Confirmed",
+                        quote="e-commerce website",
+                        reason="Explicitly requested.",
+                        priority="Blocker",
+                    ),
+                    LabeledFindingDraft(
+                        parameter_id="payment_gateway",
+                        label="Payment Gateway",
+                        status="Unclear",
+                        quote="online payments",
+                        reason="Payment provider not specified.",
+                        priority="Important",
+                    ),
+                ]
+            )
 
         if schema is QuestionGeneratorOutput:
             return QuestionGeneratorOutput(
@@ -121,10 +177,12 @@ def test_complete_seven_stage_workflow_and_client_answers(monkeypatch) -> None:
     fake_client = _FakeLLMClient()
     monkeypatch.setattr(analysis_service, "LLMClient", lambda: fake_client)
 
-    # First pass without client answers
+    original_text = "I need an e-commerce website with online payments."
+
+    # First pass without client answers or previous findings
     resp1 = client.post(
         "/api/analyze",
-        json={"text": "I need an e-commerce website with online payments."},
+        json={"text": original_text, "client_answers": [], "previous_findings": []},
     )
     assert resp1.status_code == 200
     data1 = resp1.json()
@@ -135,18 +193,67 @@ def test_complete_seven_stage_workflow_and_client_answers(monkeypatch) -> None:
     assert data1["brief"]["timeline"] == TO_BE_CONFIRMED
     assert data1["brief"]["budget"] == TO_BE_CONFIRMED
 
-    # Re-analysis with client_answers
+    # Re-analysis with structured client_answers and previous_findings
+    fake_client.prompts_seen.clear()
     resp2 = client.post(
         "/api/analyze",
         json={
-            "text": "I need an e-commerce website with online payments.",
-            "client_answers": {"timeline": "Launch in 6 weeks"},
+            "text": original_text,
+            "client_answers": [
+                {
+                    "answer_id": "ans_tl_1",
+                    "parameter_id": "timeline",
+                    "text": "Target: Launch in 6 weeks.",
+                },
+                {
+                    "answer_id": "ans_feat_1",
+                    "parameter_id": "features",
+                    "text": "Contact form on home page.",
+                },
+                {
+                    "answer_id": "ans_feat_2",
+                    "parameter_id": "features",
+                    "text": "Blog section for updates.",
+                },
+            ],
+            "previous_findings": data1["findings"],
         },
     )
     assert resp2.status_code == 200
     data2 = resp2.json()
     assert data2["brief"]["timeline"] == "Launch in 6 weeks"
+    assert data2["brief"]["features"] == ["Contact form", "Blog section"]
     assert data2["brief"]["budget"] == TO_BE_CONFIRMED
+
+    # Confirm original request text was never concatenated with client answers
+    classifier_prompts = [p for name, p in fake_client.prompts_seen if name == "ClassificationOutput"]
+    assert len(classifier_prompts) == 1
+    assert "Launch in 6 weeks" not in classifier_prompts[0]
+    assert "[Client Clarification Answers]" not in classifier_prompts[0]
+    assert all("[Client Clarification Answers]" not in p for _, p in fake_client.prompts_seen)
+
+    by_param = {f["parameter_id"]: f for f in data2["findings"]}
+    tl = by_param["timeline"]
+    assert tl["finding_id"] == "finding:timeline"
+    assert tl["status"] == "Confirmed"
+    assert tl["evidence"] == [
+        {
+            "source": "client_answer",
+            "source_id": "ans_tl_1",
+            "quote": "Launch in 6 weeks",
+            "quote_start": 8,
+            "quote_end": 25,
+        }
+    ]
+    assert tl["resolution"]["state"] == "resolved"
+    assert tl["resolution"]["history"][0]["source"] == "client_answer"
+    assert tl["resolution"]["history"][0]["source_id"] == "ans_tl_1"
+
+    feat = by_param["features"]
+    assert feat["finding_id"] == "finding:features"
+    assert len(feat["evidence"]) == 2
+    assert [e["source_id"] for e in feat["evidence"]] == ["ans_feat_1", "ans_feat_2"]
+    assert feat["resolution"]["state"] == "resolved"
 
 
 def test_status_labeler_retry_and_downgrade_to_unclear() -> None:
@@ -197,6 +304,28 @@ def test_api_validation_and_error_responses(monkeypatch) -> None:
     assert client.post("/api/analyze", json={"text": "   "}).status_code == 422
     # Over 5000 chars -> 422
     assert client.post("/api/analyze", json={"text": "a" * 5001}).status_code == 422
+    # Legacy dict client_answers -> 422
+    assert (
+        client.post(
+            "/api/analyze",
+            json={"text": "Need a website.", "client_answers": {"timeline": "6 weeks"}},
+        ).status_code
+        == 422
+    )
+    # Duplicate answer_id -> 422
+    assert (
+        client.post(
+            "/api/analyze",
+            json={
+                "text": "Need a website.",
+                "client_answers": [
+                    {"answer_id": "dup", "parameter_id": "timeline", "text": "6 weeks"},
+                    {"answer_id": "dup", "parameter_id": "budget", "text": "$2k"},
+                ],
+            },
+        ).status_code
+        == 422
+    )
 
     class _Unavailable:
         async def generate_json(self, *args, **kwargs):
