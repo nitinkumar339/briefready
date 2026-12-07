@@ -1,5 +1,5 @@
 {
-  "version": "1.1.0",
+  "version": "1.2.0",
   "conflict_pairs": [
     {
       "id": "static_vs_ecommerce_or_auth",
@@ -8,7 +8,8 @@
       "keywords_a": ["static site", "static website", "brochure site", "simple informational site", "no backend"],
       "parameter_b": "features",
       "keywords_b": ["user login", "user accounts", "sign up", "online payments", "checkout", "shopping cart", "admin dashboard"],
-      "reason": "The request asks for a static/informational website while also requesting dynamic features (such as user accounts or online checkout)."
+      "reason": "The request asks for a static/informational website while also requesting dynamic features (such as user accounts or online checkout).",
+      "signal_note": "Keyword matches are candidate signals requiring contextual verification, not conclusive proof of contradiction."
     },
     {
       "id": "no_login_vs_auth_required",
@@ -17,7 +18,8 @@
       "keywords_a": ["no login", "without login", "no user accounts", "no authentication", "no sign up"],
       "parameter_b": "user_authentication",
       "keywords_b": ["login", "user accounts", "member portal", "sign up", "user dashboard", "authentication"],
-      "reason": "The request both excludes user authentication and requires login or account-based features."
+      "reason": "The request both excludes user authentication and requires login or account-based features.",
+      "signal_note": "Keyword matches are candidate signals requiring contextual verification, not conclusive proof of contradiction."
     },
     {
       "id": "no_payments_vs_online_checkout",
@@ -26,7 +28,8 @@
       "keywords_a": ["no online payment", "no payments", "without payments", "no checkout", "free only", "cash only"],
       "parameter_b": "payment_gateway",
       "keywords_b": ["online payment", "online payments", "stripe", "paypal", "razorpay", "credit card checkout", "accept payments"],
-      "reason": "The request both excludes online customer payments and asks for online payment processing."
+      "reason": "The request both excludes online customer payments and asks for online payment processing.",
+      "signal_note": "Keyword matches are candidate signals requiring contextual verification, not conclusive proof of contradiction."
     },
     {
       "id": "low_budget_vs_enterprise_scope",
@@ -77,11 +80,12 @@
   },
   "status_rules": {
     "vague_term_forces_unclear": true,
-    "vague_term_forces_unclear_scope": {
-      "scope": "specific_associated_finding_only",
-      "requires_context_evaluation": true,
-      "respects_vague_terms_context_exceptions": true,
-      "independent_findings_remain_eligible_for_confirmed": true
+    "vague_term_status_rule": {
+      "scope": "associated_finding_only",
+      "associated_finding_status": "Unclear",
+      "other_findings_eligible_for_confirmed": true,
+      "evaluate_in_context": true,
+      "respect_context_exceptions": true
     },
     "allow_llm_conflict": false,
     "unresolved_brief_value": "To be confirmed"
