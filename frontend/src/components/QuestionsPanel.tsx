@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { Question } from "@/types/analysis";
+import { MAX_CLIENT_ANSWER_CHARS, type Question } from "@/types/analysis";
 
 interface QuestionsPanelProps {
   questions: Question[];
@@ -151,6 +151,7 @@ export function QuestionsPanel({
                 <input
                   id={inputId}
                   type="text"
+                  maxLength={MAX_CLIENT_ANSWER_CHARS}
                   value={clientAnswers[q.parameter_id] ?? ""}
                   onChange={(e) => onAnswerChange(q.parameter_id, e.target.value)}
                   placeholder="Paste client's answer here to re-run analysis..."

@@ -1,7 +1,7 @@
 # BriefReady API Contract (Task 4)
 
 Source of truth: [backend/app/schemas/analysis.py](../backend/app/schemas/analysis.py)  
-TypeScript mirror: [frontend/src/types/analysis.ts](../frontend/src/types/analysis.ts) *(to be synchronized separately by Frontend)*
+TypeScript mirror: [frontend/src/types/analysis.ts](../frontend/src/types/analysis.ts)
 
 ---
 
@@ -33,8 +33,8 @@ TypeScript mirror: [frontend/src/types/analysis.ts](../frontend/src/types/analys
 
 ### Request (`AnalyzeRequest`)
 
-- `text` (`string`, required): Original client project request. Stripped of leading/trailing whitespace; must be non-empty (`min_length=1`, `max_length=5000`). Evaluated independently from `client_answers`.
-- `client_answers` (`ClientAnswer[]`, optional, default `[]`): Structured clarification answers for re-analysis.
+- `text` (`string`, required): Original client project request. Stripped of leading/trailing whitespace; must be non-empty (`min_length=1`, maximum `settings.max_input_chars`, default **5,000** characters counting all raw characters). Evaluated independently from `client_answers`.
+- `client_answers` (`ClientAnswer[]`, optional, default `[]`): Structured clarification answers for re-analysis (maximum `settings.max_client_answers` = **20** items; maximum `settings.max_total_client_answer_chars` = **10,000** combined characters).
   - Each `ClientAnswer` is evaluated against its own exact `text` (never concatenated onto `text`).
   - Multiple `ClientAnswer` entries for the same `parameter_id` are supported.
   - Every `answer_id` within `client_answers` must be unique (duplicates return `422`).
@@ -48,7 +48,7 @@ TypeScript mirror: [frontend/src/types/analysis.ts](../frontend/src/types/analys
 | --- | --- | --- |
 | `answer_id` | `string` | Required, `min_length=1`, stripped, must not be blank/whitespace-only, unique within `client_answers`. |
 | `parameter_id` | `string` | Required, `min_length=1`, stripped, must not be blank/whitespace-only. |
-| `text` | `string` | Required, `min_length=1`, stripped, must not be blank/whitespace-only. *(No `max_length` enforced on `ClientAnswer.text`.)* |
+| `text` | `string` | Required, `min_length=1`, maximum `settings.max_client_answer_chars` (**2,000** characters counting raw characters), stripped, must not be blank/whitespace-only. |
 
 ### `Evidence` Schema
 

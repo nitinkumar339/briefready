@@ -508,25 +508,77 @@ def _build_resolution(
     return ResolutionMetadata(state=new_state, history=history)  # type: ignore[arg-type]
 
 
+def _has_contradictory_client_answers(
+    keywords_a: list[str],
+    keywords_b: list[str],
+    client_answers: list[ClientAnswer],
+    param_a: str,
+    param_b: str,
+) -> bool:
+    """Return True if client answers for the rule contain both sides of a contradiction."""
+    relevant_sources: list[tuple[str, str, str]] = [
+        ("client_answer", ans.answer_id, ans.text)
+        for ans in client_answers
+        if ans.parameter_id in {param_a, param_b}
+    ]
+    if not relevant_sources:
+        return False
+    ev_a = _find_keyword_evidence(keywords_a, relevant_sources)
+    if ev_a is None:
+        return False
+    ev_b = _find_keyword_evidence(keywords_b, relevant_sources, exclude=ev_a)
+    if ev_b is None:
+        return False
+    return not (
+        ev_a.source == ev_b.source
+        and ev_a.source_id == ev_b.source_id
+        and ev_a.quote_start == ev_b.quote_start
+        and ev_a.quote_end == ev_b.quote_end
+    )
+
+
+def _client_answer_matches_keywords(
+    keywords: list[str],
+    finding: Finding,
+    answer_by_id: dict[str, ClientAnswer],
+) -> bool:
+    """Return True if any client_answer evidence on `finding` triggers `keywords`."""
+    ans_sources: list[tuple[str, str, str]] = []
+    for ev in finding.evidence:
+        if ev.source == "client_answer" and ev.source_id in answer_by_id:
+            ans = answer_by_id[ev.source_id]
+            ans_sources.append(("client_answer", ans.answer_id, ans.text))
+    if not ans_sources:
+        return False
+    return _find_keyword_evidence(keywords, ans_sources) is not None
+
+
 def _detect_conflicts(
     original_text: str,
     client_answers: list[ClientAnswer],
     param_map: dict[str, ParameterSpec],
     prev_conflicts: list[Finding],
+    merged_findings: list[Finding] | None = None,
+    prev_ordinary: list[Finding] | None = None,
 ) -> list[Finding]:
-    """Detect conflicting statements deterministically from validation_rules.json."""
+    """Detect conflicts & non-conflict rule concerns deterministically from validation_rules.json."""
     rules = load_kb_file("validation_rules.json")
     conflicts: list[Finding] = []
     sources: list[tuple[str, str, str]] = [
         ("original_request", "original_request", original_text),
         *[("client_answer", ans.answer_id, ans.text) for ans in client_answers],
     ]
+    answer_by_id = {ans.answer_id: ans for ans in client_answers}
+    findings_list = merged_findings if merged_findings is not None else []
+    prev_ord_list = prev_ordinary if prev_ordinary is not None else []
 
     for pair in rules.get("conflict_pairs", []):
-        ev_a = _find_keyword_evidence(pair.get("keywords_a", []), sources)
+        keywords_a = pair.get("keywords_a", [])
+        keywords_b = pair.get("keywords_b", [])
+        ev_a = _find_keyword_evidence(keywords_a, sources)
         if ev_a is None:
             continue
-        ev_b = _find_keyword_evidence(pair.get("keywords_b", []), sources, exclude=ev_a)
+        ev_b = _find_keyword_evidence(keywords_b, sources, exclude=ev_a)
         if ev_b is None:
             continue
 
@@ -544,10 +596,126 @@ def _detect_conflicts(
         label = spec.label if spec else param_id.replace("_", " ").title()
         applicability = spec.applicability if spec else "Applicable"
         reason = str(pair.get("reason", "Conflicting requirements detected in the request."))
+        generates_conflict = bool(pair.get("generates_conflict", True))
+
+        if not generates_conflict:
+            # Non-conflict rule (e.g., feasibility_concern): never generate Conflict;
+            # downgrade/flag parameter_a as Unclear unless resolved by a clear client_answer.
+            target_idx = next(
+                (i for i, f in enumerate(findings_list) if f.parameter_id == param_id),
+                None,
+            )
+            if target_idx is not None:
+                existing = findings_list[target_idx]
+                has_clear_client_answer = (
+                    existing.status == "Confirmed"
+                    and any(ev.source == "client_answer" for ev in existing.evidence)
+                    and not _client_answer_matches_keywords(keywords_a, existing, answer_by_id)
+                )
+                if not has_clear_client_answer:
+                    base_ev = [] if existing.status == "Missing" else list(existing.evidence)
+                    combined_ev = _dedupe_evidence([*base_ev, ev_a, ev_b])
+                    updated_reason = (
+                        reason
+                        if existing.status == "Missing" or reason in existing.reason
+                        else f"{existing.reason} {reason}".strip()
+                    )
+                    prev_match = _match_previous_ordinary(
+                        param_id, existing.finding_id or f"finding:{param_id}", prev_ord_list
+                    )
+                    resolution = _build_resolution(
+                        prev=prev_match,
+                        new_status="Unclear",
+                        evidence=combined_ev,
+                        reason=updated_reason,
+                    )
+                    findings_list[target_idx] = existing.model_copy(
+                        update={
+                            "status": "Unclear",
+                            "evidence": combined_ev,
+                            "resolution": resolution,
+                            "reason": updated_reason,
+                            **_legacy_quote_fields(combined_ev),
+                        }
+                    )
+            continue
 
         conflict_id, rule_key = _deterministic_conflict_id(pair)
         prev = _match_previous_conflict(conflict_id, param_id, param_b, prev_conflicts)
         final_id = prev.finding_id if (prev and prev.finding_id) else conflict_id
+
+        # Check whether a verified Confirmed client_answer resolves this contradiction
+        contradicted_in_answers = _has_contradictory_client_answers(
+            keywords_a, keywords_b, client_answers, param_id, param_b
+        )
+        resolving_idx = None
+        if not contradicted_in_answers:
+            resolving_idx = next(
+                (
+                    i
+                    for i, f in enumerate(findings_list)
+                    if f.parameter_id in {param_id, param_b}
+                    and f.status == "Confirmed"
+                    and any(ev.source == "client_answer" for ev in f.evidence)
+                ),
+                None,
+            )
+
+        if resolving_idx is not None:
+            resolving = findings_list[resolving_idx]
+            confirmed_ev = [
+                ev for ev in resolving.evidence if ev.source == "client_answer"
+            ] or list(resolving.evidence)
+            combined_ev = _dedupe_evidence([*confirmed_ev, *resolving.evidence, ev_a, ev_b])
+
+            if prev is not None:
+                has_ordinary_prev = _match_previous_ordinary(
+                    resolving.parameter_id, resolving.finding_id, prev_ord_list
+                ) is not None
+                resolved_id = (
+                    resolving.finding_id
+                    if (has_ordinary_prev and resolving.finding_id)
+                    else (prev.finding_id or resolving.finding_id)
+                )
+                conflict_resolution = _build_resolution(
+                    prev=prev,
+                    new_status="Confirmed",
+                    evidence=combined_ev,
+                    reason=resolving.reason,
+                )
+                merged_history = list(prev.resolution.history) if prev.resolution else []
+                if conflict_resolution is not None and conflict_resolution.history:
+                    latest_event = conflict_resolution.history[-1]
+                    existing_history = (
+                        list(resolving.resolution.history)
+                        if (has_ordinary_prev and resolving.resolution)
+                        else merged_history
+                    )
+                    if existing_history and existing_history[-1] != latest_event:
+                        combined_history = [*existing_history, latest_event]
+                    elif not existing_history:
+                        combined_history = [latest_event]
+                    else:
+                        combined_history = existing_history
+                    final_resolution: ResolutionMetadata | None = ResolutionMetadata(
+                        state="resolved",
+                        history=combined_history,
+                    )
+                else:
+                    final_resolution = resolving.resolution
+            else:
+                resolved_id = resolving.finding_id
+                final_resolution = resolving.resolution
+
+            findings_list[resolving_idx] = resolving.model_copy(
+                update={
+                    "finding_id": resolved_id,
+                    "evidence": combined_ev,
+                    "resolution": final_resolution,
+                    **_legacy_quote_fields(confirmed_ev),
+                }
+            )
+            continue
 
         evidence = [ev_a, ev_b]
         resolution = _build_resolution(
@@ -837,8 +1005,15 @@ def validate_findings(
                 )
             )
 
-    # 4. Detect conflicts deterministically across original_text and client_answers
-    conflicts = _detect_conflicts(original_text, all_answers, param_map, prev_conflicts)
+    # 4. Detect conflicts and non-conflict rules deterministically across original_text and client_answers
+    conflicts = _detect_conflicts(
+        original_text,
+        all_answers,
+        param_map,
+        prev_conflicts,
+        merged_findings=merged_findings,
+        prev_ordinary=prev_ordinary,
+    )
     merged_findings.extend(conflicts)
 
     return merged_findings, out_warnings

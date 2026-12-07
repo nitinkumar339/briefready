@@ -7,6 +7,7 @@ import { EvidenceSnippet } from "@/components/EvidenceSnippet";
 interface FindingsPanelProps {
   findings: Finding[];
   originalText: string;
+  answersById?: Record<string, string>;
   onUpdateFinding: (index: number, updated: Finding) => void;
   onDismissFinding: (index: number) => void;
 }
@@ -50,6 +51,7 @@ const PRIORITY_STYLES: Record<string, string> = {
 export function FindingsPanel({
   findings,
   originalText,
+  answersById,
   onUpdateFinding,
   onDismissFinding,
 }: FindingsPanelProps) {
@@ -118,7 +120,7 @@ export function FindingsPanel({
 
                   return (
                     <li
-                      key={`${finding.parameter_id}-${index}`}
+                      key={finding.finding_id || `${finding.parameter_id}-${index}`}
                       className="min-w-0 py-5 first:pt-4 last:pb-1"
                     >
                       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -134,6 +136,11 @@ export function FindingsPanel({
                           <span className="rounded border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-[10px] text-[#B9B3B0]">
                             {finding.applicability}
                           </span>
+                          {finding.resolution && finding.resolution.state !== "unresolved" && (
+                            <span className="rounded border border-emerald-400/25 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] uppercase text-emerald-300">
+                              {finding.resolution.state}
+                            </span>
+                          )}
                           {finding.vague_term && (
                             <span className="wrap-anywhere rounded border border-purple-400/25 bg-purple-500/12 px-2 py-0.5 font-mono text-[10px] font-medium text-purple-200">
                               Vague: &ldquo;{finding.vague_term}&rdquo;
@@ -252,6 +259,7 @@ export function FindingsPanel({
 
                       <EvidenceSnippet
                         originalText={originalText}
+                        answersById={answersById}
                         finding={finding}
                       />
                     </li>

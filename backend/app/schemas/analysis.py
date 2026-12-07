@@ -5,6 +5,8 @@ from __future__ import annotations
 from typing import Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from app.core.config import settings
+
 TO_BE_CONFIRMED = "To be confirmed"
 DRAFT_NOTICE = "Draft, not agreed"
 
@@ -23,10 +25,23 @@ class ClientAnswer(BaseModel):
     parameter_id: str = Field(..., min_length=1)
     text: str = Field(..., min_length=1)
 
-    @field_validator("answer_id", "parameter_id", "text")
+    @field_validator("answer_id", "parameter_id")
     @classmethod
     def must_not_be_blank(cls, value: str) -> str:
-        """Ensure required ClientAnswer fields contain non-whitespace characters."""
+        """Ensure required ClientAnswer identifier fields contain non-whitespace characters."""
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("Field must not be empty or whitespace only.")
+        return stripped
+
+    @field_validator("text")
+    @classmethod
+    def validate_answer_text(cls, value: str) -> str:
+        """Enforce max_client_answer_chars on raw input and reject blank answers."""
+        if len(value) > settings.max_client_answer_chars:
+            raise ValueError(
+                f"ClientAnswer text must not exceed {settings.max_client_answer_chars} characters."
+            )
         stripped = value.strip()
         if not stripped:
             raise ValueError("Field must not be empty or whitespace only.")
@@ -109,8 +124,7 @@ class AnalyzeRequest(BaseModel):
     text: str = Field(
         ...,
         min_length=1,
-        max_length=5000,
-        description="Original client project request (maximum 5,000 characters).",
+        description="Original client project request (bounded by settings.max_input_chars).",
     )
     client_answers: list[ClientAnswer] = Field(
         default_factory=list,
@@ -131,20 +145,36 @@ class AnalyzeRequest(BaseModel):
     @field_validator("text")
     @classmethod
     def must_not_be_blank(cls, value: str) -> str:
-        """Ensure the request contains non-whitespace characters."""
+        """Enforce settings.max_input_chars on raw input and ensure non-blank text."""
+        if len(value) > settings.max_input_chars:
+            raise ValueError(
+                f"text must not exceed {settings.max_input_chars} characters."
+            )
         stripped = value.strip()
         if not stripped:
             raise ValueError("text must not be empty or whitespace only.")
         return stripped
 
     @model_validator(mode="after")
-    def unique_answer_ids(self) -> AnalyzeRequest:
-        """Reject duplicate answer_id entries in client_answers."""
+    def validate_client_answers_constraints(self) -> AnalyzeRequest:
+        """Enforce answer count, unique answer_id, and total character limits."""
+        if len(self.client_answers) > settings.max_client_answers:
+            raise ValueError(
+                f"client_answers must not exceed {settings.max_client_answers} items."
+            )
+
         seen: set[str] = set()
+        total_chars = 0
         for ans in self.client_answers:
             if ans.answer_id in seen:
                 raise ValueError(f"Duplicate answer_id '{ans.answer_id}' in client_answers.")
             seen.add(ans.answer_id)
+            total_chars += len(ans.text)
+
+        if total_chars > settings.max_total_client_answer_chars:
+            raise ValueError(
+                f"Combined client_answers text must not exceed {settings.max_total_client_answer_chars} characters."
+            )
         return self
 
 

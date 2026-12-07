@@ -10,41 +10,24 @@ import {
   type ReactNode,
 } from "react";
 import { analyzeProjectRequest } from "@/lib/api";
-import type { AnalysisResult, Finding, ProjectBrief } from "@/types/analysis";
+import {
+  MAX_CLIENT_ANSWERS,
+  MAX_CLIENT_ANSWER_CHARS,
+  MAX_TOTAL_CLIENT_ANSWER_CHARS,
+  type AnalysisResult,
+  type ClientAnswer,
+  type Finding,
+  type ProjectBrief,
+} from "@/types/analysis";
 
 export const SAMPLE_REQUEST =
   "Hi! We need a modern e-commerce website for our local bakery with online payments and a daily pastry menu. Maybe let customers log in for loyalty points, but keep it a simple static site if possible. Looking to launch next month.";
-
-/**
- * Reproduces the exact input string normalized and validated by the backend:
- * 1. `AnalyzeRequest.must_not_be_blank` runs `value.strip()`.
- * 2. `_merge_client_answers` keeps non-empty trimmed answers in insertion order
- *    and appends `[Client Clarification Answers]\n<param_id>: <answer.strip()>`.
- */
-export function buildAnalyzedTextSnapshot(
-  rawText: string,
-  clientAnswers?: Record<string, string>
-): string {
-  const stripped = rawText.trim();
-  if (!clientAnswers) {
-    return stripped;
-  }
-
-  const nonEmpty = Object.entries(clientAnswers)
-    .filter(([, answer]) => Boolean(answer && answer.trim()))
-    .map(([paramId, answer]) => `${paramId}: ${answer.trim()}`);
-
-  if (nonEmpty.length === 0) {
-    return stripped;
-  }
-
-  return `${stripped}\n\n[Client Clarification Answers]\n${nonEmpty.join("\n")}`;
-}
 
 interface WorkspaceSessionContextValue {
   text: string;
   setText: (value: string) => void;
   analyzedText: string;
+  answersById: Record<string, string>;
   clientAnswers: Record<string, string>;
   setClientAnswer: (parameterId: string, value: string) => void;
   result: AnalysisResult | null;
@@ -66,11 +49,13 @@ export function WorkspaceSessionProvider({ children }: { children: ReactNode }) 
   const [text, setText] = useState("");
   const [analyzedText, setAnalyzedText] = useState("");
   const [clientAnswers, setClientAnswers] = useState<Record<string, string>>({});
+  const [analyzedAnswers, setAnalyzedAnswers] = useState<ClientAnswer[]>([]);
   const [result, setResult] = useState<AnalysisResult | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const requestIdRef = useRef(0);
+  const answerSeqRef = useRef(0);
   const isAnalyzingRef = useRef(false);
 
   const setClientAnswer = useCallback((parameterId: string, value: string) => {
@@ -83,6 +68,7 @@ export function WorkspaceSessionProvider({ children }: { children: ReactNode }) 
     setText("");
     setAnalyzedText("");
     setClientAnswers({});
+    setAnalyzedAnswers([]);
     setResult(null);
     setError(null);
     setIsLoading(false);
@@ -94,6 +80,7 @@ export function WorkspaceSessionProvider({ children }: { children: ReactNode }) 
     setText(SAMPLE_REQUEST);
     setAnalyzedText("");
     setClientAnswers({});
+    setAnalyzedAnswers([]);
     setResult(null);
     setError(null);
     setIsLoading(false);
@@ -105,31 +92,84 @@ export function WorkspaceSessionProvider({ children }: { children: ReactNode }) 
         return;
       }
 
-      if (!text.trim()) {
+      const trimmedRequest = text.trim();
+      if (!trimmedRequest) {
         setError("Please paste a project request before analyzing.");
         return;
       }
 
+      let nextAnswers: ClientAnswer[] = [];
+      let prevFindings: Finding[] = [];
+
+      if (includeAnswers) {
+        const previousByParam = new Map<string, ClientAnswer>();
+        for (const prevAns of analyzedAnswers) {
+          previousByParam.set(prevAns.parameter_id, prevAns);
+        }
+
+        const mergedByParam = new Map<string, ClientAnswer>(previousByParam);
+        for (const [paramId, rawVal] of Object.entries(clientAnswers)) {
+          const trimmedVal = rawVal.trim();
+          if (!trimmedVal) {
+            mergedByParam.delete(paramId);
+            continue;
+          }
+          if (rawVal.length > MAX_CLIENT_ANSWER_CHARS) {
+            setError(
+              `Answer for "${paramId}" exceeds ${MAX_CLIENT_ANSWER_CHARS} characters.`
+            );
+            return;
+          }
+          const existing = previousByParam.get(paramId);
+          if (existing && existing.text === trimmedVal) {
+            mergedByParam.set(paramId, existing);
+          } else {
+            answerSeqRef.current += 1;
+            mergedByParam.set(paramId, {
+              answer_id: `ans_${paramId}_${answerSeqRef.current}`,
+              parameter_id: paramId,
+              text: trimmedVal,
+            });
+          }
+        }
+
+        nextAnswers = Array.from(mergedByParam.values());
+        if (nextAnswers.length > MAX_CLIENT_ANSWERS) {
+          setError(
+            `At most ${MAX_CLIENT_ANSWERS} client answers can be submitted.`
+          );
+          return;
+        }
+        const totalAnswerChars = nextAnswers.reduce(
+          (sum, ans) => sum + ans.text.length,
+          0
+        );
+        if (totalAnswerChars > MAX_TOTAL_CLIENT_ANSWER_CHARS) {
+          setError(
+            `Combined client answers exceed ${MAX_TOTAL_CLIENT_ANSWER_CHARS} characters.`
+          );
+          return;
+        }
+
+        prevFindings = result?.findings ?? [];
+      }
+
       isAnalyzingRef.current = true;
       const requestId = ++requestIdRef.current;
-      const requestText = text;
-      const answersSnapshot = includeAnswers ? { ...clientAnswers } : undefined;
-      const expectedAnalyzedText = buildAnalyzedTextSnapshot(
-        requestText,
-        answersSnapshot
-      );
 
       setIsLoading(true);
       setError(null);
       try {
         const data = await analyzeProjectRequest({
-          text: requestText,
-          client_answers: answersSnapshot,
+          text: trimmedRequest,
+          client_answers: nextAnswers,
+          previous_findings: prevFindings,
         });
         if (requestId !== requestIdRef.current) {
           return;
         }
-        setAnalyzedText(expectedAnalyzedText);
+        setAnalyzedText(trimmedRequest);
+        setAnalyzedAnswers(nextAnswers);
         setResult(data);
       } catch (err) {
         if (requestId !== requestIdRef.current) {
@@ -145,8 +185,16 @@ export function WorkspaceSessionProvider({ children }: { children: ReactNode }) 
         }
       }
     },
-    [text, clientAnswers]
+    [text, clientAnswers, analyzedAnswers, result]
   );
+
+  const answersById = useMemo<Record<string, string>>(() => {
+    const map: Record<string, string> = {};
+    for (const ans of analyzedAnswers) {
+      map[ans.answer_id] = ans.text;
+    }
+    return map;
+  }, [analyzedAnswers]);
 
   const updateFinding = useCallback((index: number, updated: Finding) => {
     setResult((prev) => {
@@ -179,6 +227,7 @@ export function WorkspaceSessionProvider({ children }: { children: ReactNode }) 
       text,
       setText,
       analyzedText,
+      answersById,
       clientAnswers,
       setClientAnswer,
       result,
@@ -194,6 +243,7 @@ export function WorkspaceSessionProvider({ children }: { children: ReactNode }) 
     [
       text,
       analyzedText,
+      answersById,
       clientAnswers,
       setClientAnswer,
       result,

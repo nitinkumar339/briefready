@@ -61,9 +61,12 @@ cp .env.example .env
 Open `backend/.env` and set your local values:
 ```env
 APP_ENV=development
-OLLAMA_BASE_URL=http://localhost:11434
-OLLAMA_MODEL=qwen3:8b
-OLLAMA_TIMEOUT=120
+LLM_PROVIDER=ollama
+LLM_BASE_URL=http://localhost:11434
+LLM_MODEL=qwen3:8b
+LLM_TIMEOUT=120
+LLM_TEMPERATURE=0.1
+MAX_INPUT_CHARS=5000
 ALLOWED_ORIGINS=http://localhost:3000
 ```
 
@@ -157,14 +160,14 @@ Expected response:
 Invoke-RestMethod -Uri "http://localhost:8000/api/analyze" `
   -Method Post `
   -ContentType "application/json" `
-  -Body '{"project_request": "We need a marketing website for our bakery."}'
+  -Body '{"text": "We need a marketing website for our bakery."}'
 ```
 
 **curl:**
 ```bash
 curl -X POST http://localhost:8000/api/analyze \
   -H "Content-Type: application/json" \
-  -d '{"project_request": "We need a marketing website for our bakery."}'
+  -d '{"text": "We need a marketing website for our bakery."}'
 ```
 
 > **Note:** Ensure Ollama is running locally with `qwen3:8b` pulled before calling `POST /api/analyze`. Blank requests return `422 Unprocessable Entity`.

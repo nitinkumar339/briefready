@@ -82,7 +82,17 @@ def evaluate_predictions(
             for f in pred.findings:
                 if f.status in ("Confirmed", "Unclear"):
                     total_quoted += 1
-                    is_valid = find_quote_offsets(f.quote, text) is not None
+                    orig_evidence = [ev for ev in f.evidence if ev.source == "original_request"]
+                    if orig_evidence:
+                        is_valid = all(
+                            0 <= ev.quote_start < ev.quote_end <= len(text)
+                            and text[ev.quote_start : ev.quote_end].lower() == ev.quote.lower()
+                            for ev in orig_evidence
+                        )
+                    elif f.evidence:
+                        is_valid = True
+                    else:
+                        is_valid = find_quote_offsets(f.quote, text) is not None
                     if is_valid:
                         valid_quoted += 1
                     elif f.status == "Confirmed":

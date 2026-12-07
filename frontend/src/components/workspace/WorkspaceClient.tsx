@@ -12,6 +12,7 @@ export function WorkspaceClient() {
     text,
     setText,
     analyzedText,
+    answersById,
     clientAnswers,
     setClientAnswer,
     result,
@@ -31,11 +32,8 @@ export function WorkspaceClient() {
     Boolean(error) ||
     Object.keys(clientAnswers).length > 0;
 
-  const analyzedBaseText = analyzedText.split(
-    "\n\n[Client Clarification Answers]\n"
-  )[0];
   const hasUnanalyzedEdits =
-    Boolean(result) && text.trim() !== analyzedBaseText;
+    Boolean(result) && text.trim() !== analyzedText;
   const nearCharLimit = text.length >= MAX_INPUT_CHARS * 0.9;
   const uniqueWarnings = result ? Array.from(new Set(result.warnings)) : [];
 
@@ -290,6 +288,7 @@ export function WorkspaceClient() {
                 <FindingsPanel
                   findings={result.findings}
                   originalText={analyzedText}
+                  answersById={answersById}
                   onUpdateFinding={updateFinding}
                   onDismissFinding={dismissFinding}
                 />

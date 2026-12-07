@@ -70,6 +70,8 @@ class _VagueTermsKB(BaseModel):
 class _ConflictPairEntry(BaseModel):
     id: str = Field(min_length=1)
     description: str = Field(min_length=1)
+    issue_type: str | None = None
+    generates_conflict: bool = True
     parameter_a: str = Field(min_length=1)
     keywords_a: list[str] = Field(min_length=1)
     parameter_b: str = Field(min_length=1)

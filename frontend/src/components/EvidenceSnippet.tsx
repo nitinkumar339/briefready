@@ -1,14 +1,21 @@
 "use client";
 
-import type { Finding } from "@/types/analysis";
+import type { Evidence, Finding } from "@/types/analysis";
 
 interface EvidenceSnippetProps {
   originalText: string;
+  answersById?: Record<string, string>;
   finding: Finding;
 }
 
-export function EvidenceSnippet({ originalText, finding }: EvidenceSnippetProps) {
-  if (!finding.quote) {
+export function EvidenceSnippet({
+  originalText,
+  answersById,
+  finding,
+}: EvidenceSnippetProps) {
+  const evidenceItems = finding.evidence ?? [];
+
+  if (evidenceItems.length === 0 && !finding.quote) {
     return (
       <p className="mt-2.5 text-xs italic text-[#B9B3B0]/80">
         No quote in original request (Missing requirement — no evidence fabricated).
@@ -18,6 +25,7 @@ export function EvidenceSnippet({ originalText, finding }: EvidenceSnippetProps)
 
   const renderContext = (
     quote: string,
+    sourceText: string,
     start?: number | null,
     end?: number | null,
     label?: string
@@ -26,14 +34,14 @@ export function EvidenceSnippet({ originalText, finding }: EvidenceSnippetProps)
       typeof start === "number" &&
       typeof end === "number" &&
       start >= 0 &&
-      end <= originalText.length &&
+      end <= sourceText.length &&
       end > start;
 
     const before = hasOffsets
-      ? originalText.slice(Math.max(0, start - 30), start)
+      ? sourceText.slice(Math.max(0, start - 30), start)
       : "";
     const after = hasOffsets
-      ? originalText.slice(end, Math.min(originalText.length, end + 30))
+      ? sourceText.slice(end, Math.min(sourceText.length, end + 30))
       : "";
 
     return (
@@ -57,17 +65,50 @@ export function EvidenceSnippet({ originalText, finding }: EvidenceSnippetProps)
     );
   };
 
+  if (evidenceItems.length > 0) {
+    return (
+      <div className="min-w-0">
+        {evidenceItems.map((ev: Evidence, idx: number) => {
+          const isAnswer = ev.source === "client_answer";
+          const sourceText = isAnswer
+            ? (answersById?.[ev.source_id] ?? "")
+            : originalText;
+          const label = isAnswer
+            ? `Client Answer (${ev.source_id})`
+            : finding.status === "Conflict"
+              ? `Original Request · Quote ${idx + 1}`
+              : "Original Request";
+
+          return (
+            <div key={`${ev.source}-${ev.source_id}-${ev.quote_start}-${ev.quote_end}-${idx}`}>
+              {renderContext(
+                ev.quote,
+                sourceText,
+                ev.quote_start,
+                ev.quote_end,
+                label
+              )}
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+
   return (
     <div className="min-w-0">
-      {renderContext(
-        finding.quote,
-        finding.quote_start,
-        finding.quote_end,
-        finding.status === "Conflict" ? "Quote 1" : "Verified Evidence Quote"
-      )}
+      {finding.quote &&
+        renderContext(
+          finding.quote,
+          originalText,
+          finding.quote_start,
+          finding.quote_end,
+          finding.status === "Conflict" ? "Quote 1" : "Verified Evidence Quote"
+        )}
       {finding.quote_2 &&
         renderContext(
           finding.quote_2,
+          originalText,
           finding.quote_2_start,
           finding.quote_2_end,
           finding.status === "Conflict" ? "Conflicting Quote 2" : "Additional Evidence"

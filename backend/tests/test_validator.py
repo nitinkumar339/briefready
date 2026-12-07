@@ -29,14 +29,14 @@ def test_exact_quote_verification_and_offsets() -> None:
 
 
 def test_reject_unsupported_confirmed_and_unclear() -> None:
-    text = "I need a simple bakery website."
+    text = "I need a local bakery website."
     specs = select_parameters("Website", 0.9)
     raw = [
         Finding(
             parameter_id="website_type",
             label="Website Type",
             status="Confirmed",
-            quote="simple bakery website",
+            quote="local bakery website",
             reason="Explicitly requested.",
             priority="Blocker",
             applicability="Applicable",
@@ -65,7 +65,7 @@ def test_reject_unsupported_confirmed_and_unclear() -> None:
     by_id = {f.parameter_id: f for f in validated if f.status != "Conflict"}
 
     assert by_id["website_type"].status == "Confirmed"
-    assert by_id["website_type"].quote == "simple bakery website"
+    assert by_id["website_type"].quote == "local bakery website"
     assert by_id["website_type"].quote_start is not None
     # Rejected budget and timeline become Missing (because they are Applicable) with no quotes
     assert by_id["budget"].status == "Missing"
@@ -554,7 +554,7 @@ def test_client_answer_clarification_supersedes_original_unclear() -> None:
 
 
 def test_vague_or_unverified_client_answer_does_not_upgrade_unclear() -> None:
-    text = "We want a clean design and online payments."
+    text = "We want a nice layout and online payments."
     specs = select_parameters("Website", 0.9)
     answers = [
         ClientAnswer(
@@ -573,7 +573,7 @@ def test_vague_or_unverified_client_answer_does_not_upgrade_unclear() -> None:
             parameter_id="design_direction",
             label="Design Direction",
             status="Unclear",
-            quote="clean design",
+            quote="nice layout",
             reason="Subjective design.",
             priority="Important",
             applicability="Applicable",
@@ -620,14 +620,14 @@ def test_vague_or_unverified_client_answer_does_not_upgrade_unclear() -> None:
 
 
 def test_conflict_matching_exact_id_sorted_pair_and_no_single_param_false_match() -> None:
-    text = "We have a cheap budget under $500 and want a multi-vendor marketplace."
+    text = "We need a static website with online payments."
     specs = select_parameters("Website", 0.9)
 
     prior_event = ResolutionEvent(
         previous_status="Missing",
         new_status="Conflict",
         source="conflict_rule",
-        source_id="low_budget_vs_enterprise_scope",
+        source_id="static_vs_ecommerce_or_auth",
         evidence_index=None,
         explanation="Initial conflict.",
     )
@@ -635,9 +635,9 @@ def test_conflict_matching_exact_id_sorted_pair_and_no_single_param_false_match(
     # 1. Exact conflict ID match preserves history
     prev_exact = [
         Finding(
-            finding_id="conflict:low_budget_vs_enterprise_scope",
-            parameter_id="budget",
-            label="Budget",
+            finding_id="conflict:static_vs_ecommerce_or_auth",
+            parameter_id="website_type",
+            label="Website Type",
             status="Conflict",
             resolution=ResolutionMetadata(state="unresolved", history=[prior_event]),
             reason="Initial conflict.",
@@ -647,16 +647,16 @@ def test_conflict_matching_exact_id_sorted_pair_and_no_single_param_false_match(
     ]
     res_exact, _ = validate_findings(text, [], specs, previous_findings=prev_exact)
     conflict_exact = next(f for f in res_exact if f.status == "Conflict")
-    assert conflict_exact.finding_id == "conflict:low_budget_vs_enterprise_scope"
+    assert conflict_exact.finding_id == "conflict:static_vs_ecommerce_or_auth"
     assert conflict_exact.resolution is not None
     assert len(conflict_exact.resolution.history) == 1
 
     # 2. Sorted parameter pair match preserves ID and history
     prev_pair = [
         Finding(
-            finding_id="conflict:budget:features",
-            parameter_id="budget",
-            label="Budget",
+            finding_id="conflict:features:website_type",
+            parameter_id="website_type",
+            label="Website Type",
             status="Conflict",
             resolution=ResolutionMetadata(state="unresolved", history=[prior_event]),
             reason="Pair conflict.",
@@ -666,24 +666,211 @@ def test_conflict_matching_exact_id_sorted_pair_and_no_single_param_false_match(
     ]
     res_pair, _ = validate_findings(text, [], specs, previous_findings=prev_pair)
     conflict_pair = next(f for f in res_pair if f.status == "Conflict")
-    assert conflict_pair.finding_id == "conflict:budget:features"
+    assert conflict_pair.finding_id == "conflict:features:website_type"
     assert conflict_pair.resolution is not None
     assert len(conflict_pair.resolution.history) == 1
 
-    # 3. Different conflict sharing only one parameter ('budget') must NOT match
+    # 3. Different conflict sharing only one parameter ('website_type') must NOT match
     prev_unrelated = [
         Finding(
-            finding_id="conflict:other_budget_only_rule",
-            parameter_id="budget",
-            label="Budget",
+            finding_id="conflict:other_website_only_rule",
+            parameter_id="website_type",
+            label="Website Type",
             status="Conflict",
             resolution=ResolutionMetadata(state="unresolved", history=[prior_event]),
-            reason="Different budget conflict.",
+            reason="Different website_type conflict.",
             priority="Blocker",
             applicability="Applicable",
         )
     ]
     res_unrelated, _ = validate_findings(text, [], specs, previous_findings=prev_unrelated)
     conflict_unrelated = next(f for f in res_unrelated if f.status == "Conflict")
-    assert conflict_unrelated.finding_id == "conflict:low_budget_vs_enterprise_scope"
+    assert conflict_unrelated.finding_id == "conflict:static_vs_ecommerce_or_auth"
     assert conflict_unrelated.resolution is None
+
+
+def test_generates_conflict_flag_controls_conflict_vs_unclear(monkeypatch) -> None:
+    from app.pipeline import validator as validator_mod
+
+    synthetic_rules = {
+        "version": "test",
+        "conflict_pairs": [
+            {
+                "id": "synthetic_true_conflict",
+                "description": "True conflict rule",
+                "generates_conflict": True,
+                "parameter_a": "hosting_and_deployment",
+                "keywords_a": ["self-hosted"],
+                "parameter_b": "hosting_and_deployment",
+                "keywords_b": ["managed cloud"],
+                "reason": "Contradictory hosting expectations.",
+            },
+            {
+                "id": "synthetic_false_concern",
+                "description": "Non-conflict concern rule",
+                "issue_type": "feasibility_concern",
+                "generates_conflict": False,
+                "parameter_a": "maintenance",
+                "keywords_a": ["zero maintenance"],
+                "parameter_b": "features",
+                "keywords_b": ["live chat"],
+                "reason": "Feasibility concern requiring clarification.",
+            },
+        ],
+        "payment_separation": {
+            "freelancer_billing_phrases": [],
+            "customer_gateway_phrases": [],
+        },
+        "status_rules": {
+            "vague_term_forces_unclear": True,
+            "allow_llm_conflict": False,
+            "unresolved_brief_value": "To be confirmed",
+        },
+    }
+    monkeypatch.setattr(validator_mod, "load_kb_file", lambda fn: synthetic_rules if fn == "validation_rules.json" else {"vague_terms": []})
+
+    text = "We want self-hosted and managed cloud hosting with zero maintenance and live chat."
+    specs = select_parameters("Website", 0.9)
+    raw = [
+        Finding(
+            parameter_id="maintenance",
+            label="Maintenance",
+            status="Confirmed",
+            quote="zero maintenance",
+            reason="Client asked for zero maintenance.",
+            priority="Optional",
+            applicability="Applicable",
+        )
+    ]
+
+    validated, _ = validate_findings(text, raw, specs)
+    conflicts = [f for f in validated if f.status == "Conflict"]
+    assert len(conflicts) == 1
+    assert conflicts[0].finding_id == "conflict:synthetic_true_conflict"
+
+    maint = next(f for f in validated if f.parameter_id == "maintenance" and f.status != "Conflict")
+    assert maint.status == "Unclear"
+    assert "Feasibility concern requiring clarification." in maint.reason
+    assert len(maint.evidence) == 2
+
+
+def test_feasibility_concern_rules_do_not_produce_conflict() -> None:
+    text = (
+        "We have a cheap budget under $500 and want it asap for a multi-vendor marketplace "
+        "with erp integration."
+    )
+    specs = select_parameters("Website", 0.9)
+    raw = [
+        Finding(
+            parameter_id="budget",
+            label="Budget",
+            status="Confirmed",
+            quote="under $500",
+            reason="Client stated budget.",
+            priority="Blocker",
+            applicability="Applicable",
+        ),
+        Finding(
+            parameter_id="timeline",
+            label="Timeline",
+            status="Confirmed",
+            quote="asap",
+            reason="Client stated timeline.",
+            priority="Blocker",
+            applicability="Applicable",
+        ),
+    ]
+
+    validated, _ = validate_findings(text, raw, specs)
+    assert all(f.status != "Conflict" for f in validated)
+    by_id = {f.parameter_id: f for f in validated}
+    assert by_id["budget"].status == "Unclear"
+    assert by_id["timeline"].status == "Unclear"
+
+
+def test_conflict_resolved_to_confirmed_by_clarifying_client_answer() -> None:
+    text = "We need a website with no login, and customers also need user login."
+    specs = select_parameters("Website", 0.9)
+
+    pass1, _ = validate_findings(text, [], specs)
+    conflict = next(f for f in pass1 if f.status == "Conflict")
+    assert conflict.finding_id == "conflict:no_login_vs_auth_required"
+
+    # Unrelated answer must NOT resolve the conflict
+    unrelated_answers = [
+        ClientAnswer(answer_id="ans_budget", parameter_id="budget", text="$5,000 fixed budget.")
+    ]
+    unrelated_raw = [
+        Finding(
+            parameter_id="budget",
+            label="Budget",
+            status="Confirmed",
+            quote="$5,000 fixed budget",
+            reason="Budget confirmed.",
+            priority="Blocker",
+            applicability="Applicable",
+        )
+    ]
+    pass_unrelated, _ = validate_findings(
+        text,
+        unrelated_raw,
+        specs,
+        client_answers=unrelated_answers,
+        previous_findings=pass1,
+    )
+    assert any(f.status == "Conflict" and f.finding_id == "conflict:no_login_vs_auth_required" for f in pass_unrelated)
+
+    # Clarifying client_answer explicitly resolving contradiction resolves Conflict -> Confirmed
+    answers = [
+        ClientAnswer(
+            answer_id="ans_auth_resolve",
+            parameter_id="user_authentication",
+            text="Confirmed: require user accounts and user login for customers.",
+        )
+    ]
+    raw_resolve = [
+        Finding(
+            parameter_id="user_authentication",
+            label="User Authentication",
+            status="Confirmed",
+            quote="require user accounts and user login for customers",
+            reason="Client clarified auth is required.",
+            priority="Important",
+            applicability="Applicable",
+        )
+    ]
+    pass2, _ = validate_findings(
+        text,
+        raw_resolve,
+        specs,
+        client_answers=answers,
+        previous_findings=pass1,
+    )
+    assert all(f.status != "Conflict" for f in pass2)
+    auth = next(f for f in pass2 if f.parameter_id == "user_authentication")
+    assert auth.status == "Confirmed"
+    assert auth.resolution is not None
+    assert auth.resolution.state == "resolved"
+    assert any(
+        ev.previous_status == "Conflict"
+        and ev.new_status == "Confirmed"
+        and ev.source == "client_answer"
+        and ev.source_id == "ans_auth_resolve"
+        for ev in auth.resolution.history
+    )
+    assert any(ev.source == "original_request" for ev in auth.evidence)
+    assert auth.evidence[0].source == "client_answer"
+
+    # Contradictory client answers must remain Conflict
+    contradictory_answers = [
+        ClientAnswer(answer_id="ans_a", parameter_id="user_authentication", text="No login needed."),
+        ClientAnswer(answer_id="ans_b", parameter_id="user_authentication", text="Require user login."),
+    ]
+    pass_contradictory, _ = validate_findings(
+        text,
+        raw_resolve,
+        specs,
+        client_answers=contradictory_answers,
+        previous_findings=pass1,
+    )
+    assert any(f.status == "Conflict" for f in pass_contradictory)
