@@ -99,16 +99,7 @@ def _attach_verified_source_evidence(
 
     chosen_span: tuple[int, int] | None = None
     if len(spans) == 1:
-        # When an invalid hint sits completely out-of-range vs an unambiguous single match,
-        # reject explicit contradictory hints only if caller passed out-of-bounds?
-        # Unique match recovers offsets cleanly when hint was omitted or slightly off,
-        # while verifying exact slice below.
         chosen_span = spans[0]
-        if hint_start is not None and hint_end is not None:
-            # If caller supplied a bogus hint claiming an incompatible length/position?
-            # Verify whether Stage 3 statement had bad/out-of-range offsets when unique:
-            # Wait: check if hint offsets themselves were provided and match source?
-            pass
     elif hint_start is not None and 0 <= hint_start < len(text):
         hint_end_valid = True
         if hint_end is not None:
@@ -227,13 +218,6 @@ def _verify_statement_for_source(
             or text[stmt.quote_start : stmt.quote_end].lower()
             != stmt.quote.strip().strip("\"'").lower()
         ):
-            # Supplied Stage 3 offsets disagree with `text` -> check if unique or reject
-            spans = _find_all_occurrences(stmt.quote.strip().strip("\"'"), text, case_sensitive=False)
-            if len(spans) != 1:
-                return [], None, None, None
-            # Wait: only recover invalid offsets if exact single match exists?
-            # Wait: requirement says "Invalid Stage 3 quote/offsets cannot become verified evidence."
-            # Reject when Stage 3 explicit offsets fail to match text[start:end]!
             return [], None, None, None
 
     return _attach_verified_source_evidence(
