@@ -1,4 +1,4 @@
-"""Unit tests for Stage 4 Status Labeler offsets, source isolation, scoping, and retries."""
+"""Unit tests for Stage 4 Status Labeler statement-ID attribution, offsets, isolation, and retries."""
 
 from __future__ import annotations
 
@@ -65,7 +65,6 @@ def test_public_status_labeler_interface_preserved() -> None:
     assert sig.parameters["previous_findings"].kind == inspect.Parameter.KEYWORD_ONLY
     assert sig.parameters["previous_findings"].default is None
 
-    # Positional 4-arg helper signature remains compatible
     ev, matched, start, end = _attach_verified_source_evidence(
         "Need a portfolio website.", "portfolio website", "original_request", "original_request"
     )
@@ -74,183 +73,205 @@ def test_public_status_labeler_interface_preserved() -> None:
     assert (start, end) == (7, 24)
 
 
-def test_correct_quote_and_zero_based_offset_verification() -> None:
+def test_statement_id_attribution_verifies_stage3_quote_and_offsets_without_echoing_quote() -> None:
     specs = select_parameters("Website", 0.9)
-    text = "Build an E-Commerce Website with a $5,000 budget."
+    text = "Build an E-Commerce Website with a $5,000 budget; updated scope: no login."
+    second_no_login = text.index("no login")
+    stmts = [
+        ExtractedStatement(
+            parameter_id="website_type",
+            quote="e-commerce website",  # case-insensitive match recovered from source text
+            summary="Wants e-commerce site.",
+        ),
+        ExtractedStatement(
+            parameter_id="budget",
+            quote="$5,000 budget",
+            quote_start=35,
+            quote_end=48,
+            summary="Budget is $5,000.",
+        ),
+        ExtractedStatement(
+            parameter_id="user_authentication",
+            quote="no login",
+            quote_start=second_no_login,
+            quote_end=second_no_login + len("no login"),
+            summary="No login needed.",
+        ),
+    ]
+
     llm = _StubStatusLLM(
         [
             StatusLabelerOutput(
                 findings=[
                     LabeledFindingDraft(
-                        parameter_id="website_type",
-                        label="Website Type",
+                        statement_id="stmt_1",
                         status="Confirmed",
-                        quote="e-commerce website",  # case-insensitive match
                         reason="Explicit website type.",
-                        priority="Blocker",
                     ),
                     LabeledFindingDraft(
-                        parameter_id="budget",
-                        label="Budget",
+                        statement_id="stmt_2",
                         status="Confirmed",
-                        quote="$5,000 budget",
-                        quote_start=35,
-                        quote_end=48,
                         reason="Explicit budget.",
-                        priority="Blocker",
+                    ),
+                    LabeledFindingDraft(
+                        statement_id="stmt_3",
+                        status="Confirmed",
+                        reason="Explicit auth policy.",
                     ),
                 ]
             )
         ]
     )
 
-    findings, warnings = asyncio.run(label_statuses(text, [], specs, llm))
+    findings, warnings = asyncio.run(label_statuses(text, stmts, specs, llm))
     assert warnings == []
-    wt, bg = findings
+    assert "stmt_1" in llm.last_prompt
+    assert "stmt_2" in llm.last_prompt
+    assert len(findings) == 3
+
+    wt, bg, auth = findings
+    assert wt.parameter_id == "website_type"
+    assert wt.label == "Website Type"
+    assert wt.priority == "Blocker"
     assert wt.quote == "E-Commerce Website"
     assert wt.quote_start == 9
     assert wt.quote_end == 27
     assert text[wt.quote_start:wt.quote_end] == wt.quote
     assert wt.evidence[0].quote == "E-Commerce Website"
 
+    assert bg.parameter_id == "budget"
     assert bg.quote == "$5,000 budget"
-    assert bg.quote_start == 35
-    assert bg.quote_end == 48
+    assert (bg.quote_start, bg.quote_end) == (35, 48)
     assert text[bg.quote_start:bg.quote_end] == bg.quote
 
+    assert auth.parameter_id == "user_authentication"
+    assert auth.quote == "no login"
+    assert (auth.quote_start, auth.quote_end) == (second_no_login, second_no_login + len("no login"))
 
-def test_repeated_phrase_resolved_using_valid_draft_or_statement_offset_hints() -> None:
-    specs = select_parameters("Website", 0.9)
-    text = "Old spec mentioned no login; updated scope says: no login is required."
-    second_start = text.rindex("no login")
-    second_end = second_start + len("no login")
 
-    # Case 1: Draft carries valid offset hint pointing to second occurrence
-    llm_draft_hint = _StubStatusLLM(
-        [
-            StatusLabelerOutput(
-                findings=[
-                    LabeledFindingDraft(
-                        parameter_id="user_authentication",
-                        label="User Authentication",
-                        status="Confirmed",
-                        quote="no login",
-                        quote_start=second_start,
-                        quote_end=second_end,
-                        reason="Confirmed from second clause.",
-                        priority="Important",
-                    )
-                ]
-            )
-        ]
-    )
-    res1, warn1 = asyncio.run(label_statuses(text, [], specs, llm_draft_hint))
-    assert warn1 == []
-    assert res1[0].quote_start == second_start
-    assert res1[0].quote_end == second_end
-    assert res1[0].evidence[0].quote_start == second_start
-
-    # Case 2: Draft omits offsets, grounded ExtractedStatement supplies exact hint
+def test_unknown_duplicate_and_ineligible_statement_ids_rejected() -> None:
+    specs = [s for s in select_parameters("Website", 0.9) if s.id == "website_type"]
+    text = "Build an e-commerce website."
     stmts = [
         ExtractedStatement(
-            parameter_id="user_authentication",
-            quote="no login",
-            quote_start=second_start,
-            quote_end=second_end,
-            summary="No login in updated scope.",
-            source="original_request",
-            source_id="original_request",
-        )
+            parameter_id="website_type",
+            quote="e-commerce website",
+            summary="Site type.",
+        ),
+        ExtractedStatement(
+            parameter_id="timeline",  # not in filtered applicable specs
+            quote="website",
+            summary="Wrong param.",
+        ),
     ]
-    llm_stmt_hint = _StubStatusLLM(
-        [
-            StatusLabelerOutput(
-                findings=[
-                    LabeledFindingDraft(
-                        parameter_id="user_authentication",
-                        label="User Authentication",
-                        status="Confirmed",
-                        quote="no login",
-                        reason="Grounded via extracted statement.",
-                        priority="Important",
-                    )
-                ]
-            )
-        ]
-    )
-    res2, warn2 = asyncio.run(label_statuses(text, stmts, specs, llm_stmt_hint))
-    assert warn2 == []
-    assert res2[0].quote_start == second_start
-    assert res2[0].quote_end == second_end
-
-
-def test_invalid_or_mismatched_offsets_and_no_unverified_offsets_when_empty() -> None:
-    specs = select_parameters("Website", 0.9)
-    text = "Part A has Stripe checkout; Part B also mentions Stripe checkout later."
-
-    # Bad offset hint on a REPEATED phrase + fabricated quote must leave NO unverified offsets
     llm = _StubStatusLLM(
         [
             StatusLabelerOutput(
                 findings=[
                     LabeledFindingDraft(
-                        parameter_id="payment_gateway",
-                        label="Payment Gateway",
+                        statement_id="stmt_1",
                         status="Confirmed",
-                        quote="Stripe checkout",
-                        quote_start=32,  # Between both occurrences -> ambiguous
-                        quote_end=47,
-                        reason="Ambiguous offset hint.",
-                        priority="Optional",
+                        reason="Valid first draft.",
                     ),
                     LabeledFindingDraft(
-                        parameter_id="budget",
-                        label="Budget",
+                        statement_id="stmt_1",
+                        status="Unclear",
+                        reason="Duplicate statement ID.",
+                    ),
+                    LabeledFindingDraft(
+                        statement_id="stmt_99",
                         status="Confirmed",
-                        quote="imagined $10k budget",  # Not in source text
-                        quote_start=5,
-                        quote_end=25,
-                        reason="Hallucinated quote + offsets.",
-                        priority="Blocker",
+                        reason="Unknown statement ID.",
+                    ),
+                    LabeledFindingDraft(
+                        statement_id="stmt_2",
+                        status="Confirmed",
+                        reason="Ineligible parameter.",
                     ),
                 ]
             )
         ]
     )
 
-    findings, warnings = asyncio.run(label_statuses(text, [], specs, llm))
-    assert len(findings) == 2
+    findings, warnings = asyncio.run(label_statuses(text, stmts, specs, llm))
+    assert len(findings) == 1
+    assert findings[0].status == "Confirmed"
+    assert len(warnings) == 3
+    assert any("duplicate" in w.lower() for w in warnings)
+    assert any("unknown" in w.lower() for w in warnings)
+    assert any("ineligible" in w.lower() for w in warnings)
+
+
+def test_invalid_stage3_quote_or_ambiguous_offsets_rejected_without_unverified_evidence() -> None:
+    specs = select_parameters("Website", 0.9)
+    text = "Part A has Stripe checkout; Part B also mentions Stripe checkout later."
+    stmts = [
+        ExtractedStatement(
+            parameter_id="payment_gateway",
+            quote="Stripe checkout",
+            quote_start=32,  # Wrong offset hint on repeated phrase -> ambiguous
+            quote_end=47,
+            summary="Stripe checkout mentioned.",
+        ),
+        ExtractedStatement(
+            parameter_id="budget",
+            quote="imagined $10k budget",  # Fabricated Stage 3 quote
+            quote_start=5,
+            quote_end=25,
+            summary="Budget imagined.",
+        ),
+    ]
+    llm = _StubStatusLLM(
+        [
+            StatusLabelerOutput(
+                findings=[
+                    LabeledFindingDraft(
+                        statement_id="stmt_1",
+                        status="Confirmed",
+                        reason="Ambiguous repeated phrase.",
+                    ),
+                    LabeledFindingDraft(
+                        statement_id="stmt_2",
+                        status="Confirmed",
+                        reason="Fabricated quote.",
+                    ),
+                ]
+            )
+        ]
+    )
+
+    findings, warnings = asyncio.run(label_statuses(text, stmts, specs, llm))
+    assert findings == []
     assert len(warnings) == 2
-    for finding in findings:
-        assert finding.evidence == []
-        assert finding.quote is None
-        assert finding.quote_start is None
-        assert finding.quote_end is None
+    assert all("Rejected ungrounded statement" in w for w in warnings)
 
 
 def test_missing_findings_never_contain_fabricated_evidence_or_offsets() -> None:
     specs = select_parameters("Website", 0.9)
     text = "Need a company website."
+    stmts = [
+        ExtractedStatement(
+            parameter_id="timeline",
+            quote="company website",
+            summary="Timeline missing.",
+        )
+    ]
     llm = _StubStatusLLM(
         [
             StatusLabelerOutput(
                 findings=[
                     LabeledFindingDraft(
-                        parameter_id="timeline",
-                        label="Timeline",
+                        statement_id="stmt_1",
                         status="Missing",
-                        quote="fabricated quote",
-                        quote_start=0,
-                        quote_end=16,
                         reason="Not specified.",
-                        priority="Blocker",
+                        vague_term="soon",
                     )
                 ]
             )
         ]
     )
 
-    findings, warnings = asyncio.run(label_statuses(text, [], specs, llm))
+    findings, warnings = asyncio.run(label_statuses(text, stmts, specs, llm))
     assert warnings == []
     tl = findings[0]
     assert tl.status == "Missing"
@@ -258,6 +279,7 @@ def test_missing_findings_never_contain_fabricated_evidence_or_offsets() -> None
     assert tl.quote is None
     assert tl.quote_start is None
     assert tl.quote_end is None
+    assert tl.vague_term is None
 
 
 def test_source_isolation_between_original_request_and_client_answer() -> None:
@@ -266,7 +288,6 @@ def test_source_isolation_between_original_request_and_client_answer() -> None:
     ans_text = "Target launch in 6 weeks."
     timeline_specs = [s for s in specs if s.id == "timeline"]
 
-    # Pass an unrelated statement from original_request alongside client_answer
     mixed_statements = [
         ExtractedStatement(
             parameter_id="website_type",
@@ -293,12 +314,9 @@ def test_source_isolation_between_original_request_and_client_answer() -> None:
             StatusLabelerOutput(
                 findings=[
                     LabeledFindingDraft(
-                        parameter_id="timeline",
-                        label="Timeline",
+                        statement_id="stmt_1",
                         status="Confirmed",
-                        quote="6 weeks",
                         reason="Clarified in client answer.",
-                        priority="Blocker",
                     )
                 ]
             )
@@ -316,26 +334,22 @@ def test_source_isolation_between_original_request_and_client_answer() -> None:
         )
     )
     assert warnings == []
-    # Prompt saw the client answer statement and NOT unrelated original text offsets
     assert "6 weeks" in llm_ans.last_prompt
+    assert "e-commerce website" not in llm_ans.last_prompt
     ev = findings[0].evidence[0]
     assert ev.source == "client_answer"
     assert ev.source_id == "ans_tl_1"
     assert ev.quote == "6 weeks"
     assert ans_text[ev.quote_start:ev.quote_end] == "6 weeks"
 
-    # Also test filtering out foreign client_answer statements during original_request pass
     llm_orig = _StubStatusLLM(
         [
             StatusLabelerOutput(
                 findings=[
                     LabeledFindingDraft(
-                        parameter_id="website_type",
-                        label="Website Type",
+                        statement_id="stmt_1",
                         status="Confirmed",
-                        quote="e-commerce website",
                         reason="From original request.",
-                        priority="Blocker",
                     )
                 ]
             )
@@ -393,27 +407,32 @@ def test_previous_findings_scoping_preserves_relevant_conflict_and_excludes_unre
         ),
     )
 
-    # Evaluating timeline client_answer MUST NOT inject unrelated user_authentication Conflict
     llm_tl = _StubStatusLLM(
         [
             StatusLabelerOutput(
                 findings=[
                     LabeledFindingDraft(
-                        parameter_id="timeline",
-                        label="Timeline",
+                        statement_id="stmt_1",
                         status="Confirmed",
-                        quote="June 30",
                         reason="Confirmed date.",
-                        priority="Blocker",
                     )
                 ]
             )
         ]
     )
+    tl_stmts = [
+        ExtractedStatement(
+            parameter_id="timeline",
+            quote="June 30",
+            summary="Launch June 30.",
+            source="client_answer",
+            source_id="ans_tl",
+        )
+    ]
     tl_findings, _ = asyncio.run(
         label_statuses(
             "Launch by June 30.",
-            [],
+            tl_stmts,
             timeline_specs,
             llm_tl,
             source="client_answer",
@@ -427,7 +446,6 @@ def test_previous_findings_scoping_preserves_relevant_conflict_and_excludes_unre
     assert tl_findings[0].resolution is not None
     assert len(tl_findings[0].resolution.history) == 1
 
-    # Evaluating user_authentication client_answer MUST preserve relevant Conflict ID & history
     auth_conflict_with_history = unrelated_conflict.model_copy(
         update={
             "resolution": ResolutionMetadata(
@@ -450,21 +468,27 @@ def test_previous_findings_scoping_preserves_relevant_conflict_and_excludes_unre
             StatusLabelerOutput(
                 findings=[
                     LabeledFindingDraft(
-                        parameter_id="user_authentication",
-                        label="User Authentication",
+                        statement_id="stmt_1",
                         status="Confirmed",
-                        quote="Require user login",
                         reason="Clarified auth.",
-                        priority="Important",
                     )
                 ]
             )
         ]
     )
+    auth_stmts = [
+        ExtractedStatement(
+            parameter_id="user_authentication",
+            quote="Require user login",
+            summary="Require login.",
+            source="client_answer",
+            source_id="ans_auth",
+        )
+    ]
     auth_findings, _ = asyncio.run(
         label_statuses(
             "Require user login for members.",
-            [],
+            auth_stmts,
             auth_specs,
             llm_auth,
             source="client_answer",
@@ -499,17 +523,21 @@ def test_unresolved_contradiction_cannot_be_promoted_to_confirmed_on_original_re
         applicability="Applicable",
     )
     text = "no login but need user login."
+    stmts = [
+        ExtractedStatement(
+            parameter_id="user_authentication",
+            quote="user login",
+            summary="User login mentioned.",
+        )
+    ]
     llm = _StubStatusLLM(
         [
             StatusLabelerOutput(
                 findings=[
                     LabeledFindingDraft(
-                        parameter_id="user_authentication",
-                        label="User Authentication",
+                        statement_id="stmt_1",
                         status="Confirmed",
-                        quote="user login",
                         reason="Picked one side.",
-                        priority="Important",
                     )
                 ]
             )
@@ -519,7 +547,7 @@ def test_unresolved_contradiction_cannot_be_promoted_to_confirmed_on_original_re
     findings, _ = asyncio.run(
         label_statuses(
             text,
-            [],
+            stmts,
             specs,
             llm,
             source="original_request",
@@ -529,6 +557,15 @@ def test_unresolved_contradiction_cannot_be_promoted_to_confirmed_on_original_re
     )
     assert findings[0].status == "Unclear"
     assert findings[0].finding_id == "conflict:no_login_vs_auth_required"
+
+
+def test_empty_source_statements_short_circuits_without_calling_llm() -> None:
+    specs = select_parameters("Website", 0.9)
+    llm = _StubStatusLLM([])
+    findings, warnings = asyncio.run(label_statuses("Need a website.", [], specs, llm))
+    assert llm.calls == 0
+    assert findings == []
+    assert warnings == []
 
 
 def test_bounded_retry_and_downgrade_fallback_behavior() -> None:
@@ -546,19 +583,15 @@ def test_bounded_retry_and_downgrade_fallback_behavior() -> None:
         )
     ]
 
-    # Single retry recovery
     llm_recover = _StubStatusLLM(
         [
             LLMInvalidResponseError("Malformed 1"),
             StatusLabelerOutput(
                 findings=[
                     LabeledFindingDraft(
-                        parameter_id="timeline",
-                        label="Timeline",
+                        statement_id="stmt_1",
                         status="Confirmed",
-                        quote="in 6 weeks",
                         reason="Recovered.",
-                        priority="Blocker",
                     )
                 ]
             ),
@@ -569,7 +602,6 @@ def test_bounded_retry_and_downgrade_fallback_behavior() -> None:
     assert warn_rec == []
     assert res_rec[0].status == "Confirmed"
 
-    # Exhaustion -> downgrade to Unclear with verified source evidence
     llm_fail = _StubStatusLLM(
         [
             LLMInvalidResponseError("Malformed 1"),
@@ -597,7 +629,14 @@ def test_bounded_retry_and_downgrade_fallback_behavior() -> None:
 )
 def test_llm_exceptions_propagate_without_retry(exc: Exception) -> None:
     specs = select_parameters("Website", 0.9)
+    stmts = [
+        ExtractedStatement(
+            parameter_id="website_type",
+            quote="website",
+            summary="Needs website.",
+        )
+    ]
     llm = _StubStatusLLM([exc])
     with pytest.raises(type(exc)):
-        asyncio.run(label_statuses("Need a website.", [], specs, llm))
+        asyncio.run(label_statuses("Need a website.", stmts, specs, llm))
     assert llm.calls == 1

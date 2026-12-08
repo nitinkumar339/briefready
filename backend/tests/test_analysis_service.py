@@ -79,12 +79,9 @@ def test_shared_http_client_reused_across_stages_and_closed_on_success(monkeypat
                     {
                         "findings": [
                             {
-                                "parameter_id": "timeline",
-                                "label": "Timeline",
+                                "statement_id": "stmt_1",
                                 "status": "Confirmed",
-                                "quote": "Launch in 6 weeks",
                                 "reason": "Confirmed timeline.",
-                                "priority": "Blocker",
                             }
                         ]
                     }
@@ -94,12 +91,9 @@ def test_shared_http_client_reused_across_stages_and_closed_on_success(monkeypat
                     {
                         "findings": [
                             {
-                                "parameter_id": "website_type",
-                                "label": "Website Type",
+                                "statement_id": "stmt_1",
                                 "status": "Confirmed",
-                                "quote": "portfolio website",
                                 "reason": "Website type confirmed.",
-                                "priority": "Blocker",
                             }
                         ]
                     }
@@ -533,12 +527,9 @@ def test_unresolved_conflict_remains_unresolved_if_llm_omits_conflict_context(mo
                 return StatusLabelerOutput(
                     findings=[
                         LabeledFindingDraft(
-                            parameter_id="website_type",
-                            label="Website Type",
+                            statement_id="stmt_1",
                             status="Confirmed",
-                            quote="company website",
                             reason="Confirmed.",
-                            priority="Blocker",
                         )
                     ]
                 )

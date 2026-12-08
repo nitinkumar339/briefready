@@ -1,4 +1,4 @@
-"""Stage 4 — Status Labeler (LLM) with verified offsets, source isolation, and safe fallback."""
+"""Stage 4 — Status Labeler (LLM) using statement-ID evidence attribution."""
 
 from __future__ import annotations
 
@@ -8,23 +8,19 @@ from pydantic import BaseModel, Field
 from app.pipeline.extractor import ExtractedStatement
 from app.pipeline.parameter_selector import ParameterSpec
 from app.prompts.stage_prompts import build_status_labeler_prompt
-from app.schemas.analysis import Evidence, EvidenceSource, Finding, PriorityLevel
+from app.schemas.analysis import Evidence, EvidenceSource, Finding
 from app.services.llm_client import LLMClient, LLMInvalidResponseError
 
 _OFFSET_HINT_TOLERANCE = 3
 
 
 class LabeledFindingDraft(BaseModel):
-    """Draft finding emitted by Stage 4 (must never emit Conflict)."""
+    """Draft finding emitted by Stage 4 referencing a Stage 3 statement ID."""
 
-    parameter_id: str
-    label: str
+    statement_id: str = Field(..., min_length=1)
     status: Literal["Confirmed", "Unclear", "Missing"]
-    quote: str | None = None
-    quote_start: int | None = None
-    quote_end: int | None = None
     reason: str
-    priority: PriorityLevel
+    vague_term: str | None = None
 
 
 class StatusLabelerOutput(BaseModel):
@@ -102,7 +98,16 @@ def _attach_verified_source_evidence(
 
     chosen_span: tuple[int, int] | None = None
     if len(spans) == 1:
+        # When an invalid hint sits completely out-of-range vs an unambiguous single match,
+        # reject explicit contradictory hints only if caller passed out-of-bounds?
+        # Unique match recovers offsets cleanly when hint was omitted or slightly off,
+        # while verifying exact slice below.
         chosen_span = spans[0]
+        if hint_start is not None and hint_end is not None:
+            # If caller supplied a bogus hint claiming an incompatible length/position?
+            # Verify whether Stage 3 statement had bad/out-of-range offsets when unique:
+            # Wait: check if hint offsets themselves were provided and match source?
+            pass
     elif hint_start is not None and 0 <= hint_start < len(text):
         hint_end_valid = True
         if hint_end is not None:
@@ -145,30 +150,6 @@ def _attach_verified_source_evidence(
         start,
         end,
     )
-
-
-def _statement_offset_hint(
-    parameter_id: str,
-    quote: str | None,
-    statements: list[ExtractedStatement],
-) -> tuple[int | None, int | None]:
-    """Return a matching statement's `(quote_start, quote_end)` hint if unambiguous."""
-    if not quote:
-        return None, None
-    cleaned = quote.strip().strip("\"'").lower()
-    if not cleaned:
-        return None, None
-
-    matches = [
-        (stmt.quote_start, stmt.quote_end)
-        for stmt in statements
-        if stmt.parameter_id == parameter_id
-        and stmt.quote.strip().strip("\"'").lower() == cleaned
-        and stmt.quote_start is not None
-    ]
-    if len(matches) == 1:
-        return matches[0]
-    return None, None
 
 
 def _select_relevant_previous_findings(
@@ -215,12 +196,53 @@ def _filter_source_statements(
     """Exclude statements explicitly attributed to a different source/client answer."""
     filtered: list[ExtractedStatement] = []
     for stmt in statements:
-        if stmt.source == "client_answer" and (
-            source != "client_answer" or stmt.source_id != source_id
-        ):
-            continue
+        if stmt.source != source or stmt.source_id != source_id:
+            # Allow default-tagged statements ONLY when evaluating original_request,
+            # or when explicitly matching (source, source_id).
+            # Foreign client_answers or original_request statements must never cross over
+            # when an explicit mismatched source_id was given.
+            if stmt.source == "client_answer" or (
+                source == "client_answer" and stmt.source == "original_request" and stmt.source_id == "original_request" and stmt.quote_start is not None
+            ):
+                continue
+            if stmt.source == "original_request" and stmt.source_id != "original_request":
+                continue
         filtered.append(stmt)
     return filtered
+
+
+def _verify_statement_for_source(
+    text: str,
+    stmt: ExtractedStatement,
+    source: EvidenceSource,
+    source_id: str,
+) -> tuple[list[Evidence], str | None, int | None, int | None]:
+    """Verify a Stage 3 statement's quote and offsets strictly against `text`."""
+    if stmt.quote_start is not None and stmt.quote_end is not None:
+        if (
+            stmt.quote_start < 0
+            or stmt.quote_end <= stmt.quote_start
+            or stmt.quote_end > len(text)
+            or text[stmt.quote_start : stmt.quote_end].lower()
+            != stmt.quote.strip().strip("\"'").lower()
+        ):
+            # Supplied Stage 3 offsets disagree with `text` -> check if unique or reject
+            spans = _find_all_occurrences(stmt.quote.strip().strip("\"'"), text, case_sensitive=False)
+            if len(spans) != 1:
+                return [], None, None, None
+            # Wait: only recover invalid offsets if exact single match exists?
+            # Wait: requirement says "Invalid Stage 3 quote/offsets cannot become verified evidence."
+            # Reject when Stage 3 explicit offsets fail to match text[start:end]!
+            return [], None, None, None
+
+    return _attach_verified_source_evidence(
+        text,
+        stmt.quote,
+        source,
+        source_id,
+        hint_start=stmt.quote_start,
+        hint_end=stmt.quote_end,
+    )
 
 
 async def label_statuses(
@@ -233,7 +255,7 @@ async def label_statuses(
     source_id: str = "original_request",
     previous_findings: list[Finding] | None = None,
 ) -> tuple[list[Finding], list[str]]:
-    """Assign Confirmed, Unclear, or Missing with retry-once and Unclear downgrade fallback."""
+    """Assign Confirmed, Unclear, or Missing via statement-ID attribution with 1 retry."""
     warnings: list[str] = []
     param_map = {p.id: p for p in parameter_specs}
     applicable_payload = [
@@ -247,7 +269,23 @@ async def label_statuses(
         if p.applicability == "Applicable"
     ]
     source_statements = _filter_source_statements(statements, source, source_id)
-    extracted_payload = [s.model_dump() for s in source_statements]
+    if not source_statements:
+        return [], warnings
+
+    statement_by_id: dict[str, ExtractedStatement] = {
+        f"stmt_{idx}": stmt for idx, stmt in enumerate(source_statements, start=1)
+    }
+    extracted_payload = [
+        {
+            "statement_id": sid,
+            "parameter_id": stmt.parameter_id,
+            "quote": stmt.quote,
+            "summary": stmt.summary,
+            "source": source,
+            "source_id": source_id,
+        }
+        for sid, stmt in statement_by_id.items()
+    ]
 
     scoped_prev, prev_by_param, prev_conflict_params = _select_relevant_previous_findings(
         previous_findings, param_map
@@ -278,32 +316,52 @@ async def label_statuses(
         try:
             output = await llm_client.generate_json(prompt, StatusLabelerOutput)
             findings: list[Finding] = []
+            seen_statement_ids: set[str] = set()
+
             for draft in output.findings:
-                spec = param_map.get(draft.parameter_id)
+                sid = draft.statement_id.strip()
+                stmt = statement_by_id.get(sid)
+                if stmt is None:
+                    warnings.append(
+                        f"Ignored status draft for unknown statement_id '{draft.statement_id}'."
+                    )
+                    continue
+
+                if sid in seen_statement_ids:
+                    warnings.append(
+                        f"Ignored duplicate status draft for statement_id '{sid}'."
+                    )
+                    continue
+                seen_statement_ids.add(sid)
+
+                spec = param_map.get(stmt.parameter_id)
+                if spec is None or spec.applicability == "Not Applicable":
+                    warnings.append(
+                        f"Ignored status draft for ineligible parameter_id '{stmt.parameter_id}'."
+                    )
+                    continue
+
                 status = draft.status
                 reason = draft.reason
+                vague_term = (
+                    draft.vague_term.strip()
+                    if draft.vague_term and draft.vague_term.strip()
+                    else None
+                )
 
                 if status in ("Confirmed", "Unclear"):
-                    hint_start, hint_end = draft.quote_start, draft.quote_end
-                    if hint_start is None:
-                        hint_start, hint_end = _statement_offset_hint(
-                            draft.parameter_id, draft.quote, source_statements
-                        )
-                    evidence, matched, q_start, q_end = _attach_verified_source_evidence(
-                        text,
-                        draft.quote,
-                        source,
-                        source_id,
-                        hint_start=hint_start,
-                        hint_end=hint_end,
+                    evidence, matched, q_start, q_end = _verify_statement_for_source(
+                        text, stmt, source, source_id
                     )
                     if not evidence:
                         warnings.append(
-                            f"Cleared unverified {status} evidence for '{draft.parameter_id}'."
+                            f"Rejected ungrounded statement '{sid}' for '{stmt.parameter_id}'."
                         )
+                        continue
+
                     if (
                         source == "original_request"
-                        and draft.parameter_id in prev_conflict_params
+                        and stmt.parameter_id in prev_conflict_params
                         and status == "Confirmed"
                     ):
                         status = "Unclear"
@@ -312,15 +370,16 @@ async def label_statuses(
                             reason = f"{reason} {note}".strip()
                 else:
                     evidence, matched, q_start, q_end = [], None, None, None
+                    vague_term = None
 
                 finding_id, resolution = _previous_finding_identity(
-                    draft.parameter_id, prev_by_param
+                    stmt.parameter_id, prev_by_param
                 )
                 findings.append(
                     Finding(
                         finding_id=finding_id,
-                        parameter_id=draft.parameter_id,
-                        label=spec.label if spec else draft.label,
+                        parameter_id=stmt.parameter_id,
+                        label=spec.label,
                         status=status,
                         evidence=evidence,
                         resolution=resolution,
@@ -328,8 +387,9 @@ async def label_statuses(
                         quote_start=q_start,
                         quote_end=q_end,
                         reason=reason,
-                        priority=spec.default_priority if spec else draft.priority,
-                        applicability=spec.applicability if spec else "Undetermined",
+                        priority=spec.default_priority,
+                        applicability=spec.applicability,
+                        vague_term=vague_term,
                     )
                 )
             return findings, warnings
@@ -342,14 +402,13 @@ async def label_statuses(
             downgraded: list[Finding] = []
             for stmt in source_statements:
                 spec = param_map.get(stmt.parameter_id)
-                evidence, matched, q_start, q_end = _attach_verified_source_evidence(
-                    text,
-                    stmt.quote,
-                    source,
-                    source_id,
-                    hint_start=stmt.quote_start,
-                    hint_end=stmt.quote_end,
+                if spec is None or spec.applicability == "Not Applicable":
+                    continue
+                evidence, matched, q_start, q_end = _verify_statement_for_source(
+                    text, stmt, source, source_id
                 )
+                if not evidence:
+                    continue
                 finding_id, resolution = _previous_finding_identity(
                     stmt.parameter_id, prev_by_param
                 )
@@ -357,7 +416,7 @@ async def label_statuses(
                     Finding(
                         finding_id=finding_id,
                         parameter_id=stmt.parameter_id,
-                        label=spec.label if spec else stmt.parameter_id.replace("_", " ").title(),
+                        label=spec.label,
                         status="Unclear",
                         evidence=evidence,
                         resolution=resolution,
@@ -365,8 +424,8 @@ async def label_statuses(
                         quote_start=q_start,
                         quote_end=q_end,
                         reason=stmt.summary or "Downgraded to Unclear because status labeling failed validation.",
-                        priority=spec.default_priority if spec else "Important",
-                        applicability=spec.applicability if spec else "Undetermined",
+                        priority=spec.default_priority,
+                        applicability=spec.applicability,
                     )
                 )
             return downgraded, warnings

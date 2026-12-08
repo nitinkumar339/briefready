@@ -112,12 +112,9 @@ class _FakeLLMClient:
                 return StatusLabelerOutput(
                     findings=[
                         LabeledFindingDraft(
-                            parameter_id="timeline",
-                            label="Timeline",
+                            statement_id="stmt_1",
                             status="Confirmed",
-                            quote="Launch in 6 weeks",
                             reason="Confirmed via client clarification.",
-                            priority="Blocker",
                         )
                     ]
                 )
@@ -125,12 +122,9 @@ class _FakeLLMClient:
                 return StatusLabelerOutput(
                     findings=[
                         LabeledFindingDraft(
-                            parameter_id="features",
-                            label="Features",
+                            statement_id="stmt_1",
                             status="Confirmed",
-                            quote="Contact form",
                             reason="Feature clarified.",
-                            priority="Blocker",
                         )
                     ]
                 )
@@ -138,12 +132,9 @@ class _FakeLLMClient:
                 return StatusLabelerOutput(
                     findings=[
                         LabeledFindingDraft(
-                            parameter_id="features",
-                            label="Features",
+                            statement_id="stmt_1",
                             status="Confirmed",
-                            quote="Blog section",
                             reason="Feature clarified.",
-                            priority="Blocker",
                         )
                     ]
                 )
@@ -151,20 +142,14 @@ class _FakeLLMClient:
             return StatusLabelerOutput(
                 findings=[
                     LabeledFindingDraft(
-                        parameter_id="website_type",
-                        label="Website Type",
+                        statement_id="stmt_1",
                         status="Confirmed",
-                        quote="e-commerce website",
                         reason="Explicitly requested.",
-                        priority="Blocker",
                     ),
                     LabeledFindingDraft(
-                        parameter_id="payment_gateway",
-                        label="Payment Gateway",
+                        statement_id="stmt_2",
                         status="Unclear",
-                        quote="online payments",
                         reason="Payment provider not specified.",
-                        priority="Important",
                     ),
                 ]
             )
@@ -1068,24 +1053,18 @@ def test_end_to_end_api_conflict_resolution_and_nlp_source_attribution(monkeypat
                     return StatusLabelerOutput(
                         findings=[
                             LabeledFindingDraft(
-                                parameter_id="user_authentication",
-                                label="User Authentication",
+                                statement_id="stmt_1",
                                 status="Confirmed",
-                                quote="Require user accounts and user login",
                                 reason="Clarified auth requirement.",
-                                priority="Important",
                             )
                         ]
                     )
                 return StatusLabelerOutput(
                     findings=[
                         LabeledFindingDraft(
-                            parameter_id="website_type",
-                            label="Website Type",
+                            statement_id="stmt_1",
                             status="Confirmed",
-                            quote="e-commerce website",
                             reason="Website type stated.",
-                            priority="Blocker",
                         )
                     ]
                 )

@@ -372,14 +372,18 @@ def build_status_labeler_prompt(
     )
 
     return f"""[SYSTEM INSTRUCTIONS]
-Assign a status ("Confirmed", "Unclear", or "Missing") to the extracted statements and target parameters (source: {source}).
+Assign a status ("Confirmed", "Unclear", or "Missing") to each extracted statement below using its exact "statement_id" (source: {source}).
 {_INJECTION_GUARD}
 
-Status & Evidence Rules:
+Status & Output Rules:
 - Allowed statuses: "Confirmed", "Unclear", "Missing". {conflict_rule}
-- "Confirmed": Requirement is explicitly, concretely, and unambiguously specified in the current source text. Must include an exact verbatim "quote".
-- "Unclear": Requirement is mentioned in the current source text but is vague, subjective, ambiguous, or conditionally unresolved (e.g., freelancer billing confused with customer checkout). Must include an exact verbatim "quote".
-- "Missing": Parameter is not explicitly addressed in the current source text. Set "quote": null, "quote_start": null, "quote_end": null — NEVER fabricate quotes or evidence for Missing findings.
+- Return ONE entry per extracted statement using its exact "statement_id" from Extracted Statements.
+- NEVER invent new statement_ids and NEVER emit duplicate statement_ids.
+- Do NOT repeat quotes, source text, parameter IDs, labels, priorities, or character offsets; the backend attaches verified quotes and offsets from the matched statement automatically.
+- "Confirmed": The statement explicitly, concretely, and unambiguously specifies the requirement in the current source text.
+- "Unclear": The statement addresses the requirement but is vague, subjective (matches a vague term without context exceptions), ambiguous, or conditionally unresolved (e.g., freelancer billing confused with customer checkout).
+- "Missing": The statement does not actually specify the requirement (backend attaches no evidence or quote for Missing).
+- Set "vague_term" to the matching vague term string when status is "Unclear" due to a vague phrase, otherwise null.
 - {source_scope_note}
 - Never promote an unresolved contradiction from previous findings to "Confirmed" unless the current source text explicitly and unambiguously resolves the contradiction.
 
@@ -396,7 +400,7 @@ Extracted Statements (from {source}):
 {text}
 </untrusted_client_request>
 
-Return JSON: {{"findings": [{{"parameter_id": "...", "label": "...", "status": "Confirmed|Unclear|Missing", "quote": string|null, "quote_start": int|null, "quote_end": int|null, "reason": "...", "priority": "Blocker|Important|Optional"}}]}}."""
+Return JSON: {{"findings": [{{"statement_id": "...", "status": "Confirmed|Unclear|Missing", "reason": "...", "vague_term": string|null}}]}}."""
 
 
 def build_question_generator_prompt(

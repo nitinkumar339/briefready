@@ -156,9 +156,10 @@ def test_status_labeler_prompt_includes_vague_terms_applicability_and_evidence_r
     assert "applicability_condition" in prompt
     assert "selling_products" in prompt
     assert "Payment Separation Rule" in prompt
-    # Status safety & source attribution rules present
+    # Status safety & statement-ID attribution rules present
     assert 'NEVER output "Conflict"' in prompt
-    assert "Set \"quote\": null" in prompt
+    assert '"statement_id"' in prompt
+    assert "Do NOT repeat quotes" in prompt
     assert "conflict:no_login_vs_auth_required" in prompt
     assert "Never promote an unresolved contradiction" in prompt
 
