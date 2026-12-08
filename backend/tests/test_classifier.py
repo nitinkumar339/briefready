@@ -255,3 +255,97 @@ def test_unavailable_missing_model_and_timeout_propagate_without_retry(
     with pytest.raises(type(exc)):
         asyncio.run(classify_request("Need a company website.", llm))
     assert llm.calls == 1
+
+
+def test_supported_website_confidence_threshold_is_loaded_dynamically_from_kb(monkeypatch) -> None:
+    from app.pipeline import classifier as classifier_mod
+
+    # Default KB min_confidence for Website is 0.55: 0.54 warns, 0.55 succeeds cleanly
+    llm_below = _StubClassifierLLM(
+        [
+            ClassificationOutput(
+                domain="Software & Technology",
+                project_type="Website",
+                confidence=0.54,
+                rationale="Borderline confidence.",
+            )
+        ]
+    )
+    res_below, warn_below = asyncio.run(classify_request("Maybe an online site.", llm_below))
+    assert res_below.project_type == "Website"
+    assert res_below.confidence == 0.54
+    assert len(warn_below) == 1
+    assert "0.55" in warn_below[0]
+
+    llm_exact = _StubClassifierLLM(
+        [
+            ClassificationOutput(
+                domain="Software & Technology",
+                project_type="Website",
+                confidence=0.55,
+                rationale="Meets threshold.",
+            )
+        ]
+    )
+    res_exact, warn_exact = asyncio.run(classify_request("Need a company website.", llm_exact))
+    assert res_exact.project_type == "Website"
+    assert warn_exact == []
+
+    # Monkeypatch KB min_confidence to 0.70 to verify dynamic KB-driven enforcement
+    monkeypatch.setattr(
+        classifier_mod,
+        "load_kb_file",
+        lambda name: {
+            "domains": [
+                {
+                    "id": "software_technology",
+                    "label": "Software & Technology",
+                    "supported_in_mvp": True,
+                    "project_types": [
+                        {
+                            "id": "website",
+                            "label": "Website",
+                            "supported_in_mvp": True,
+                            "min_confidence": 0.70,
+                        }
+                    ],
+                }
+            ]
+        },
+    )
+    llm_dynamic = _StubClassifierLLM(
+        [
+            ClassificationOutput(
+                domain="Software & Technology",
+                project_type="Website",
+                confidence=0.65,
+                rationale="Below dynamic threshold.",
+            )
+        ]
+    )
+    res_dyn, warn_dyn = asyncio.run(classify_request("Website request.", llm_dynamic))
+    assert res_dyn.project_type == "Website"
+    assert len(warn_dyn) == 1
+    assert "0.70" in warn_dyn[0]
+
+
+def test_unsupported_project_type_with_zero_confidence_handled_cleanly_without_retry() -> None:
+    llm = _StubClassifierLLM(
+        [
+            ClassificationOutput(
+                domain="Software & Technology",
+                project_type="Mobile App",
+                confidence=0.0,
+                rationale="iOS/Android app is outside Website MVP scope.",
+            )
+        ]
+    )
+    result, warnings = asyncio.run(
+        classify_request("Build a native iOS and Android mobile app.", llm)
+    )
+    assert llm.calls == 1
+    assert result.project_type == "Mobile App"
+    assert result.confidence == 0.0
+    assert len(warnings) == 1
+    assert "outside supported MVP scope" in warnings[0]
+

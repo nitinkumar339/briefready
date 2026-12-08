@@ -93,16 +93,19 @@ def _load_domain_catalog() -> tuple[
     dict[str, str],
     dict[str, str],
     dict[str, str],
+    dict[str, tuple[bool, float]],
 ]:
-    """Load canonical domain labels, project types, and parent domain map from domains.json."""
+    """Load canonical labels, parent domain map, and KB support/threshold metadata."""
     kb = load_kb_file("domains.json")
     domain_by_key: dict[str, str] = {}
     project_type_by_key: dict[str, str] = {}
     parent_domain_by_type: dict[str, str] = {}
+    type_policy_by_label: dict[str, tuple[bool, float]] = {}
 
     for domain in kb.get("domains", []) or []:
         domain_label = str(domain.get("label") or "").strip()
         domain_id = str(domain.get("id") or "").strip()
+        domain_supported = bool(domain.get("supported_in_mvp", False))
         if domain_label:
             domain_by_key[_normalize_key(domain_label)] = domain_label
         if domain_id and domain_label:
@@ -118,8 +121,12 @@ def _load_domain_catalog() -> tuple[
                 project_type_by_key[_normalize_key(ptype_id)] = ptype_label
             if domain_label:
                 parent_domain_by_type[ptype_label] = domain_label
+            is_supported = domain_supported and bool(ptype.get("supported_in_mvp", False))
+            raw_min_conf = ptype.get("min_confidence")
+            min_conf = float(raw_min_conf) if raw_min_conf is not None else 0.55
+            type_policy_by_label[ptype_label] = (is_supported, min_conf)
 
-    return domain_by_key, project_type_by_key, parent_domain_by_type
+    return domain_by_key, project_type_by_key, parent_domain_by_type, type_policy_by_label
 
 
 def _contains_phrase(norm_text: str, phrase: str) -> bool:
@@ -200,15 +207,20 @@ def _normalize_project_type(
 
 def _normalize_classification(
     result: ClassificationOutput,
-) -> tuple[ClassificationOutput, bool]:
-    """Normalize `ClassificationOutput` against domains.json canonical categories."""
-    domain_by_key, project_type_by_key, parent_domain_by_type = _load_domain_catalog()
+) -> tuple[ClassificationOutput, bool, list[str]]:
+    """Normalize `ClassificationOutput` against domains.json canonical categories and policy."""
+    (
+        domain_by_key,
+        project_type_by_key,
+        parent_domain_by_type,
+        type_policy_by_label,
+    ) = _load_domain_catalog()
     canonical_ptype, is_recognized = _normalize_project_type(
         result.project_type,
         project_type_by_key,
     )
     if not is_recognized:
-        return result, False
+        return result, False, []
 
     canonical_domain = _normalize_domain(
         result.domain,
@@ -216,6 +228,18 @@ def _normalize_classification(
         domain_by_key,
         parent_domain_by_type,
     )
+    policy_warnings: list[str] = []
+    if canonical_ptype is not None:
+        is_supported, min_conf = type_policy_by_label.get(canonical_ptype, (False, 0.55))
+        if is_supported and result.confidence < min_conf:
+            policy_warnings.append(
+                f"Classification confidence ({result.confidence:.2f}) is below the supported minimum threshold ({min_conf:.2f}) for '{canonical_ptype}'."
+            )
+        elif not is_supported and result.confidence == 0.0:
+            policy_warnings.append(
+                f"Classified non-MVP project type '{canonical_ptype}' with conservative confidence 0.00; outside supported MVP scope."
+            )
+
     return (
         result.model_copy(
             update={
@@ -224,6 +248,7 @@ def _normalize_classification(
             }
         ),
         True,
+        policy_warnings,
     )
 
 
@@ -245,8 +270,9 @@ async def classify_request(
                 continue
             break
 
-        normalized, is_recognized = _normalize_classification(raw_result)
+        normalized, is_recognized, policy_warnings = _normalize_classification(raw_result)
         if is_recognized:
+            warnings.extend(policy_warnings)
             return normalized, warnings
 
         last_failure_reason = "unrecognized_category"
