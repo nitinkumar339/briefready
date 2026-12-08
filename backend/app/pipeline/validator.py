@@ -447,11 +447,23 @@ def _match_previous_ordinary(
     candidate_id: str,
     prev_ordinary: list[Finding],
 ) -> Finding | None:
-    """Match a previous ordinary finding: exact finding_id first, then parameter_id."""
+    """Match a previous ordinary finding: exact finding_id (preferring resolution history), then parameter."""
     if candidate_id:
-        for prev in prev_ordinary:
-            if prev.finding_id and prev.finding_id == candidate_id:
-                return prev
+        exact = [
+            prev
+            for prev in prev_ordinary
+            if prev.finding_id and prev.finding_id == candidate_id
+        ]
+        if exact:
+            with_res = [prev for prev in exact if prev.resolution is not None]
+            return with_res[-1] if with_res else exact[0]
+    with_history = [
+        prev
+        for prev in prev_ordinary
+        if prev.parameter_id == parameter_id and prev.resolution is not None
+    ]
+    if with_history:
+        return with_history[-1]
     for prev in prev_ordinary:
         if prev.parameter_id == parameter_id:
             return prev
@@ -804,12 +816,14 @@ def validate_findings(
     prev_conflicts = [f for f in prev_list if f.status == "Conflict"]
 
     # Revalidate previous ordinary findings first (never blindly trusted)
-    revalidated_prev_by_param: dict[str, tuple[Finding, list[Evidence]]] = {}
+    revalidated_prev_by_param: dict[str, list[tuple[Finding, list[Evidence]]]] = {}
     for prev in prev_ordinary:
         surviving_ev = _revalidate_previous_finding(
             prev, original_text, answer_by_id, all_answers, out_warnings
         )
-        revalidated_prev_by_param[prev.parameter_id] = (prev, surviving_ev)
+        revalidated_prev_by_param.setdefault(prev.parameter_id, []).append(
+            (prev, surviving_ev)
+        )
 
     # 1. Verify quotes/evidence on raw_findings, reject unsupported Confirmed/Unclear
     verified_by_param: dict[str, list[Finding]] = {}
@@ -907,35 +921,36 @@ def validate_findings(
             )
             verified_by_param.setdefault(finding.parameter_id, []).append(updated)
 
-    # Carry forward revalidated previous findings that have surviving verified evidence
-    # when raw_findings did not emit a finding for that parameter_id.
-    for param_id, (prev, surviving_ev) in revalidated_prev_by_param.items():
+    # Carry forward revalidated previous findings when raw_findings did not emit
+    # a finding for that parameter_id, preserving all valid prior entries.
+    for param_id, prev_entries in revalidated_prev_by_param.items():
         if param_id in verified_by_param:
             continue
         spec = param_map.get(param_id)
         if spec is not None and spec.applicability != "Applicable":
             continue
-        if prev.status in ("Confirmed", "Unclear") and surviving_ev:
-            status, reason, vague_term = _apply_evidence_rules(
-                param_id,
-                prev.status,
-                prev.reason,
-                prev.vague_term,
-                surviving_ev,
-            )
-            carried = prev.model_copy(
-                update={
-                    "label": spec.label if spec else prev.label,
-                    "status": status,
-                    "evidence": surviving_ev,
-                    "reason": reason,
-                    "priority": spec.default_priority if spec else prev.priority,
-                    "applicability": spec.applicability if spec else prev.applicability,
-                    "vague_term": vague_term,
-                    **_legacy_quote_fields(surviving_ev),
-                }
-            )
-            verified_by_param.setdefault(param_id, []).append(carried)
+        for prev, surviving_ev in prev_entries:
+            if prev.status in ("Confirmed", "Unclear") and surviving_ev:
+                status, reason, vague_term = _apply_evidence_rules(
+                    param_id,
+                    prev.status,
+                    prev.reason,
+                    prev.vague_term,
+                    surviving_ev,
+                )
+                carried = prev.model_copy(
+                    update={
+                        "label": spec.label if spec else prev.label,
+                        "status": status,
+                        "evidence": surviving_ev,
+                        "reason": reason,
+                        "priority": spec.default_priority if spec else prev.priority,
+                        "applicability": spec.applicability if spec else prev.applicability,
+                        "vague_term": vague_term,
+                        **_legacy_quote_fields(surviving_ev),
+                    }
+                )
+                verified_by_param.setdefault(param_id, []).append(carried)
 
     # 2. Merge duplicate findings for the same parameter
     merged_findings: list[Finding] = []
@@ -992,6 +1007,25 @@ def validate_findings(
                     **_legacy_quote_fields(combined_evidence),
                 }
             )
+
+        # Preserve any verified historical evidence (e.g. original_request) from
+        # revalidated previous_findings when the current pass emitted only client_answer.
+        if merged.status in ("Confirmed", "Unclear"):
+            historical_ev = [
+                ev
+                for prev, surviving_ev in revalidated_prev_by_param.get(param_id, [])
+                if prev.status in ("Confirmed", "Unclear") and surviving_ev
+                for ev in surviving_ev
+            ]
+            if historical_ev:
+                merged_evidence = _dedupe_evidence([*merged.evidence, *historical_ev])
+                if len(merged_evidence) != len(merged.evidence):
+                    merged = merged.model_copy(
+                        update={
+                            "evidence": merged_evidence,
+                            **_legacy_quote_fields(merged_evidence),
+                        }
+                    )
 
         candidate_id = merged.finding_id or f"finding:{param_id}"
         prev_match = _match_previous_ordinary(param_id, candidate_id, prev_ordinary)

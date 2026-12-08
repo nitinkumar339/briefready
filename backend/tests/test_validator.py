@@ -972,3 +972,160 @@ def test_undecided_payment_provider_regression_and_client_answer_resolution() ->
     assert brief2.payment_gateway == "Use Razorpay"
     assert "not decided" not in brief2.payment_gateway.lower()
 
+
+def test_previous_findings_multiple_entries_and_historical_evidence_preservation() -> None:
+    specs = select_parameters("Website", 0.9)
+    text = "We need online booking for classes, and undecided payment setup."
+    booking_q = "online booking for classes"
+    b_start = text.index(booking_q)
+    b_end = b_start + len(booking_q)
+
+    # 1. Multiple previous findings on one parameter (e.g. features) with raw=[] -> both preserved & deduped
+    ans_feat = ClientAnswer(
+        answer_id="ans_feat_prev",
+        parameter_id="features",
+        text="Add waiting list notifications.",
+    )
+    prev_multi = [
+        Finding(
+            finding_id="finding:features",
+            parameter_id="features",
+            label="Features",
+            status="Confirmed",
+            evidence=[
+                Evidence(
+                    source="original_request",
+                    source_id="original_request",
+                    quote=booking_q,
+                    quote_start=b_start,
+                    quote_end=b_end,
+                )
+            ],
+            reason="Initial booking feature.",
+            priority="Blocker",
+            applicability="Applicable",
+        ),
+        Finding(
+            finding_id="finding:features",
+            parameter_id="features",
+            label="Features",
+            status="Confirmed",
+            evidence=[
+                Evidence(
+                    source="client_answer",
+                    source_id="ans_feat_prev",
+                    quote="Add waiting list notifications.",
+                    quote_start=0,
+                    quote_end=len("Add waiting list notifications."),
+                ),
+                # Overlapping original_request evidence to test deduplication
+                Evidence(
+                    source="original_request",
+                    source_id="original_request",
+                    quote=booking_q,
+                    quote_start=b_start,
+                    quote_end=b_end,
+                ),
+            ],
+            resolution=ResolutionMetadata(
+                state="resolved",
+                history=[
+                    ResolutionEvent(
+                        previous_status="Unclear",
+                        new_status="Confirmed",
+                        source="client_answer",
+                        source_id="ans_feat_prev",
+                        evidence_index=0,
+                        explanation="Added feature detail.",
+                    )
+                ],
+            ),
+            reason="Follow-up feature.",
+            priority="Blocker",
+            applicability="Applicable",
+        ),
+    ]
+
+    carried_res, _ = validate_findings(
+        text, [], specs, client_answers=[ans_feat], previous_findings=prev_multi
+    )
+    feat = next(f for f in carried_res if f.parameter_id == "features")
+    assert feat.finding_id == "finding:features"
+    assert feat.status == "Confirmed"
+    assert [(ev.source, ev.source_id, ev.quote) for ev in feat.evidence] == [
+        ("original_request", "original_request", booking_q),
+        ("client_answer", "ans_feat_prev", "Add waiting list notifications."),
+    ]
+    assert feat.resolution is not None
+    assert feat.resolution.state == "resolved"
+    assert len(feat.resolution.history) == 1
+
+    # 2. Current pass emits ONLY client_answer finding (omits original_request) -> historical original_request kept
+    pay_q = "undecided payment setup"
+    p_start = text.index(pay_q)
+    p_end = p_start + len(pay_q)
+    prev_pg = [
+        Finding(
+            finding_id="custom-pg-id",
+            parameter_id="payment_gateway",
+            label="Payment Gateway",
+            status="Unclear",
+            evidence=[
+                Evidence(
+                    source="original_request",
+                    source_id="original_request",
+                    quote=pay_q,
+                    quote_start=p_start,
+                    quote_end=p_end,
+                )
+            ],
+            reason="Payment provider undecided.",
+            priority="Optional",
+            applicability="Applicable",
+        )
+    ]
+    ans_pg = ClientAnswer(
+        answer_id="ans_pg_only",
+        parameter_id="payment_gateway",
+        text="Use Stripe checkout.",
+    )
+    raw_client_only = [
+        Finding(
+            parameter_id="payment_gateway",
+            label="Payment Gateway",
+            status="Confirmed",
+            evidence=[
+                Evidence(
+                    source="client_answer",
+                    source_id="ans_pg_only",
+                    quote="Use Stripe checkout.",
+                    quote_start=0,
+                    quote_end=len("Use Stripe checkout."),
+                )
+            ],
+            reason="Client chose Stripe.",
+            priority="Optional",
+            applicability="Applicable",
+        )
+    ]
+    resolved_res, _ = validate_findings(
+        text,
+        raw_client_only,
+        specs,
+        client_answers=[ans_pg],
+        previous_findings=prev_pg,
+    )
+    pg = next(f for f in resolved_res if f.parameter_id == "payment_gateway")
+    assert pg.finding_id == "custom-pg-id"
+    assert pg.status == "Confirmed"
+    assert [(ev.source, ev.source_id, ev.quote) for ev in pg.evidence] == [
+        ("client_answer", "ans_pg_only", "Use Stripe checkout."),
+        ("original_request", "original_request", pay_q),
+    ]
+    assert pg.resolution is not None
+    assert pg.resolution.state == "resolved"
+    assert pg.resolution.history[-1].source == "client_answer"
+    assert pg.resolution.history[-1].source_id == "ans_pg_only"
+    assert pg.resolution.history[-1].evidence_index == 0
+
+
