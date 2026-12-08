@@ -6,6 +6,7 @@ import re
 
 from pydantic import BaseModel, Field
 
+from app.core.config import settings
 from app.knowledge_base import load_kb_file
 from app.pipeline.parameter_selector import ParameterSpec
 from app.prompts.stage_prompts import build_question_generator_prompt
@@ -199,6 +200,9 @@ async def generate_questions(
     ]
     if not gap_findings:
         return [], warnings
+
+    if not settings.question_llm_phrasing_enabled:
+        return _fallback_questions(gap_findings, eligible_param_map), warnings
 
     vague_templates = _vague_question_map()
     representative = _select_representative_findings(gap_findings)

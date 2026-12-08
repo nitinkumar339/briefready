@@ -8,6 +8,7 @@ import inspect
 import pytest
 
 from app.pipeline.parameter_selector import select_parameters
+from app.pipeline import question_generator
 from app.pipeline.question_generator import (
     QuestionGeneratorOutput,
     _fallback_questions,
@@ -193,7 +194,8 @@ def test_conflict_preserved_when_unclear_or_missing_precedes_it() -> None:
     assert "member portal" in questions[0].text
 
 
-def test_llm_invalid_response_retries_once_then_falls_back_for_all_priorities() -> None:
+def test_llm_invalid_response_retries_once_then_falls_back_for_all_priorities(monkeypatch) -> None:
+    monkeypatch.setattr(question_generator.settings, "question_llm_phrasing_enabled", True)
     specs = select_parameters("Website", 0.9)
     findings = [
         Finding(
@@ -396,7 +398,8 @@ def test_public_question_generator_interface_and_unknown_param_rejection() -> No
     assert [q.parameter_id for q in questions] == ["budget"]
 
 
-def test_empty_questions_redundant_duplicates_and_confirmed_reask_rejected() -> None:
+def test_empty_questions_redundant_duplicates_and_confirmed_reask_rejected(monkeypatch) -> None:
+    monkeypatch.setattr(question_generator.settings, "question_llm_phrasing_enabled", True)
     specs = select_parameters("Website", 0.9)
     findings = [
         Finding(
@@ -514,9 +517,11 @@ def test_conflict_requires_both_sides_preserved_and_supports_evidence_list() -> 
 )
 def test_question_generator_propagates_service_exceptions_without_retry(
     exc_cls_name: str,
+    monkeypatch,
 ) -> None:
     from app.services import llm_client as llm_mod
 
+    monkeypatch.setattr(question_generator.settings, "question_llm_phrasing_enabled", True)
     exc_cls = getattr(llm_mod, exc_cls_name)
     specs = select_parameters("Website", 0.9)
     findings = [
@@ -536,7 +541,9 @@ def test_question_generator_propagates_service_exceptions_without_retry(
     assert llm.calls == 1
 
 
-def test_parameter_aware_deduplication_preserves_shared_vague_term_across_distinct_parameters() -> None:
+def test_parameter_aware_deduplication_preserves_shared_vague_term_across_distinct_parameters(
+    monkeypatch,
+) -> None:
     specs = select_parameters("Website", 0.9)
     param_map = {s.id: s for s in specs}
     findings = [
@@ -570,7 +577,8 @@ def test_parameter_aware_deduplication_preserves_shared_vague_term_across_distin
     ]
     assert fb_questions[0].text == fb_questions[1].text
 
-    # LLM path with identical text for both distinct parameters + a duplicate for the same parameter
+    # LLM path (when explicitly enabled) with identical text for both distinct parameters + a duplicate for the same parameter
+    monkeypatch.setattr(question_generator.settings, "question_llm_phrasing_enabled", True)
     shared_text = fb_questions[0].text
     llm = _StubLLMClient(
         [
@@ -601,4 +609,79 @@ def test_parameter_aware_deduplication_preserves_shared_vague_term_across_distin
         "design_direction",
         "responsive_requirements",
     ]
+
+
+def test_kb_first_questions_default_skips_llm_completely() -> None:
+    specs = select_parameters("Website", 0.9)
+    findings = [
+        Finding(
+            parameter_id="website_type",
+            label="Website Type",
+            status="Confirmed",
+            quote="e-commerce website",
+            reason="Confirmed.",
+            priority="Blocker",
+            applicability="Applicable",
+        ),
+        Finding(
+            parameter_id="design_direction",
+            label="Design Direction",
+            status="Unclear",
+            quote="modern design",
+            reason="Vague term 'modern'.",
+            priority="Important",
+            applicability="Applicable",
+            vague_term="modern",
+        ),
+        Finding(
+            parameter_id="timeline",
+            label="Timeline",
+            status="Missing",
+            reason="No deadline.",
+            priority="Blocker",
+            applicability="Applicable",
+        ),
+        Finding(
+            parameter_id="user_authentication",
+            label="User Authentication",
+            status="Conflict",
+            quote="no login",
+            quote_start=0,
+            quote_end=8,
+            quote_2="member portal",
+            quote_2_start=15,
+            quote_2_end=28,
+            reason="Contradiction.",
+            priority="Blocker",
+            applicability="Applicable",
+        ),
+    ]
+    llm = _StubLLMClient([RuntimeError("LLM should not be called when phrasing is disabled")])
+    questions, warnings = asyncio.run(generate_questions(findings, specs, llm))
+
+    assert llm.calls == 0
+    assert warnings == []
+    assert [q.priority for q in questions] == ["Blocker", "Blocker", "Important"]
+    assert {q.parameter_id for q in questions} == {
+        "user_authentication",
+        "timeline",
+        "design_direction",
+    }
+    auth_q = next(q for q in questions if q.parameter_id == "user_authentication")
+    assert "no login" in auth_q.text and "member portal" in auth_q.text
+
+
+def test_config_defaults_and_env_example_for_kb_first_and_zero_temperature(monkeypatch) -> None:
+    from pathlib import Path
+    from app.core.config import Settings
+
+    monkeypatch.delenv("LLM_TEMPERATURE", raising=False)
+    monkeypatch.delenv("QUESTION_LLM_PHRASING_ENABLED", raising=False)
+    defaults = Settings(_env_file=None)
+    assert defaults.llm_temperature == 0.0
+    assert defaults.question_llm_phrasing_enabled is False
+
+    env_example = (Path(__file__).resolve().parents[1] / ".env.example").read_text(encoding="utf-8")
+    assert "LLM_TEMPERATURE=0" in env_example
+    assert "QUESTION_LLM_PHRASING_ENABLED=false" in env_example
 

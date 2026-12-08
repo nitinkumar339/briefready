@@ -124,9 +124,9 @@ def test_shared_http_client_reused_across_stages_and_closed_on_success(monkeypat
     )
 
     assert isinstance(result, AnalysisResult)
-    # One shared AsyncClient created for all 6 LLM calls (Stage 1, 3, 4, ans 3, ans 4, Stage 6)
+    # One shared AsyncClient created for all 5 LLM calls (Stage 1, 3, 4, ans 3, ans 4; Stage 6 uses KB defaults)
     assert len(created_clients) == 1
-    assert len(request_paths) == 6
+    assert len(request_paths) == 5
     assert created_clients[0].is_closed is True
     assert result.brief.website_type == "portfolio website"
     assert result.brief.timeline == "Launch in 6 weeks"
