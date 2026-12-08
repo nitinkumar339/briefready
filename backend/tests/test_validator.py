@@ -874,3 +874,101 @@ def test_conflict_resolved_to_confirmed_by_clarifying_client_answer() -> None:
         previous_findings=pass1,
     )
     assert any(f.status == "Conflict" for f in pass_contradictory)
+
+
+def test_undecided_payment_provider_regression_and_client_answer_resolution() -> None:
+    from app.pipeline.brief_generator import TO_BE_CONFIRMED, generate_brief
+
+    specs = select_parameters("Website", 0.9)
+    text = (
+        "We need a website for our fitness studio. "
+        "We want to accept payments, but we have not decided which payment provider to use."
+    )
+    quote = "We want to accept payments, but we have not decided which payment provider to use."
+    start = text.index(quote)
+    end = start + len(quote)
+
+    # Pass 1: Even if Stage 4 optimistically marks Confirmed, validator must downgrade to Unclear
+    raw_pass1 = [
+        Finding(
+            parameter_id="payment_gateway",
+            label="Payment Gateway",
+            status="Confirmed",
+            evidence=[
+                Evidence(
+                    source="original_request",
+                    source_id="original_request",
+                    quote=quote,
+                    quote_start=start,
+                    quote_end=end,
+                )
+            ],
+            quote=quote,
+            quote_start=start,
+            quote_end=end,
+            reason="Client wants to accept payments.",
+            priority="Optional",
+            applicability="Applicable",
+        )
+    ]
+    pass1, _ = validate_findings(text, raw_pass1, specs)
+    pg1 = next(f for f in pass1 if f.parameter_id == "payment_gateway")
+    assert pg1.status == "Unclear"
+    assert pg1.evidence[0].source == "original_request"
+    assert pg1.evidence[0].source_id == "original_request"
+    assert pg1.evidence[0].quote == quote
+    assert text[pg1.evidence[0].quote_start:pg1.evidence[0].quote_end] == quote
+
+    brief1 = generate_brief("Website", pass1)
+    assert brief1.payment_gateway == TO_BE_CONFIRMED
+
+    # Pass 2: Client answer specifies Razorpay -> Confirmed & brief uses only resolving evidence
+    answer_text = "Use Razorpay. Customers should pay online when booking."
+    ans = ClientAnswer(
+        answer_id="ans_payment_1",
+        parameter_id="payment_gateway",
+        text=answer_text,
+    )
+    raw_pass2 = [
+        raw_pass1[0],
+        Finding(
+            parameter_id="payment_gateway",
+            label="Payment Gateway",
+            status="Confirmed",
+            evidence=[
+                Evidence(
+                    source="client_answer",
+                    source_id="ans_payment_1",
+                    quote="Use Razorpay",
+                    quote_start=0,
+                    quote_end=len("Use Razorpay"),
+                )
+            ],
+            quote="Use Razorpay",
+            quote_start=0,
+            quote_end=len("Use Razorpay"),
+            reason="Client selected Razorpay.",
+            priority="Optional",
+            applicability="Applicable",
+        ),
+    ]
+    pass2, _ = validate_findings(
+        text, raw_pass2, specs, client_answers=[ans], previous_findings=pass1
+    )
+    pg2 = next(f for f in pass2 if f.parameter_id == "payment_gateway")
+    assert pg2.status == "Confirmed"
+    assert [(ev.source, ev.source_id, ev.quote) for ev in pg2.evidence] == [
+        ("client_answer", "ans_payment_1", "Use Razorpay"),
+        ("original_request", "original_request", quote),
+    ]
+    assert pg2.resolution is not None
+    assert pg2.resolution.state == "resolved"
+    assert pg2.resolution.history[-1].previous_status == "Unclear"
+    assert pg2.resolution.history[-1].new_status == "Confirmed"
+    assert pg2.resolution.history[-1].source == "client_answer"
+    assert pg2.resolution.history[-1].source_id == "ans_payment_1"
+
+    brief2 = generate_brief("Website", pass2)
+    assert brief2.payment_gateway == "Use Razorpay"
+    assert "not decided" not in brief2.payment_gateway.lower()
+

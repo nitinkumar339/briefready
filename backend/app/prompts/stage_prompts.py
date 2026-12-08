@@ -351,8 +351,14 @@ def build_status_labeler_prompt(
     payment_block = ""
     if "payment_gateway" in target_param_ids:
         formatted_sep = _format_payment_separation_block(rules_kb)
+        payment_rule = (
+            '- For "payment_gateway", requesting payment acceptance when the provider/gateway is undecided '
+            '(e.g., "accept payments, but we have not decided which payment provider to use") MUST be labeled "Unclear", never "Confirmed".'
+        )
         if formatted_sep:
-            payment_block = f"\n\n{formatted_sep}"
+            payment_block = f"\n\n{formatted_sep}\n{payment_rule}"
+        else:
+            payment_block = f"\n\n{payment_rule}"
 
     prev_block = ""
     if previous_findings_json:

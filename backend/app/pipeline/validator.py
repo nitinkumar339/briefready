@@ -81,6 +81,14 @@ def _detect_vague_term(quote: str) -> tuple[str, str] | None:
     return None
 
 
+_UNDECIDED_PAYMENT_PATTERNS = (
+    re.compile(r"\b(?:have\s+not|haven't|not|never)\s+(?:decided|chosen|selected|picked)\b", re.IGNORECASE),
+    re.compile(r"\bundecided\b", re.IGNORECASE),
+    re.compile(r"\b(?:not\s+sure|unsure|uncertain|don't\s+know|do\s+not\s+know)\b.*\b(?:payment|provider|gateway)\b", re.IGNORECASE),
+    re.compile(r"\b(?:payment\s+provider|payment\s+gateway|provider|gateway)\b.*\b(?:tbd|to\s+be\s+decided|to\s+be\s+determined|tba)\b", re.IGNORECASE),
+)
+
+
 def _is_freelancer_payment_term(quote: str) -> bool:
     """Return True if quote refers to freelancer billing rather than website checkout."""
     rules = load_kb_file("validation_rules.json")
@@ -94,6 +102,14 @@ def _is_freelancer_payment_term(quote: str) -> bool:
         phrase.lower() in lower_q for phrase in sep.get("customer_gateway_phrases", [])
     )
     return has_freelancer and not has_customer_gateway
+
+
+def _is_undecided_payment_provider(quote: str) -> bool:
+    """Return True when quote expresses payment acceptance with an undecided provider."""
+    cleaned = quote.strip()
+    if not cleaned:
+        return False
+    return any(pattern.search(cleaned) for pattern in _UNDECIDED_PAYMENT_PATTERNS)
 
 
 def _find_keyword_span(
@@ -374,15 +390,30 @@ def _apply_evidence_rules(
     initial_vague_term: str | None,
     evidence: list[Evidence],
 ) -> tuple[str, str, str | None]:
-    """Apply payment separation and vague-term checks across all verified evidence."""
+    """Apply payment separation, undecided-provider, and vague-term checks."""
     status = initial_status
     reason = initial_reason
     vague_term = initial_vague_term
 
-    for ev in evidence:
+    # When a Confirmed finding already carries clarifying client_answer evidence alongside
+    # superseded original_request quotes, evaluate rules against the active client answers.
+    active_evidence = evidence
+    if initial_status == "Confirmed":
+        client_evidence = [ev for ev in evidence if ev.source == "client_answer"]
+        if client_evidence:
+            active_evidence = client_evidence
+
+    for ev in active_evidence:
         if parameter_id == "payment_gateway" and _is_freelancer_payment_term(ev.quote):
             status = "Unclear"
             note = "(Quote appears to refer to freelancer-client billing rather than website customer payment processing.)"
+            if note not in reason:
+                reason = f"{reason} {note}".strip()
+
+        if parameter_id == "payment_gateway" and _is_undecided_payment_provider(ev.quote):
+            if status == "Confirmed":
+                status = "Unclear"
+            note = "(Payment acceptance is requested, but the payment provider has not been decided.)"
             if note not in reason:
                 reason = f"{reason} {note}".strip()
 
