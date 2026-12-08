@@ -141,14 +141,21 @@ def _fallback_questions(
     vague_templates = _vague_question_map()
     selected = _select_representative_findings(gap_findings)
 
-    questions = [
-        Question(
-            parameter_id=finding.parameter_id,
-            text=_build_template_question_text(finding, param_map, vague_templates),
-            priority=finding.priority,
+    questions: list[Question] = []
+    seen_param_texts: set[tuple[str, str]] = set()
+    for finding in selected:
+        text = _build_template_question_text(finding, param_map, vague_templates)
+        dedupe_key = (finding.parameter_id, _normalize_question_key(text))
+        if dedupe_key in seen_param_texts:
+            continue
+        seen_param_texts.add(dedupe_key)
+        questions.append(
+            Question(
+                parameter_id=finding.parameter_id,
+                text=text,
+                priority=finding.priority,
+            )
         )
-        for finding in selected
-    ]
     questions.sort(key=lambda q: _PRIORITY_ORDER[q.priority])
     return questions
 
@@ -250,7 +257,7 @@ async def generate_questions(
     final_questions: list[Question] = []
     seen_non_conflict_params: set[str] = set()
     covered_conflict_keys: set[tuple[str, str | None, str | None]] = set()
-    seen_texts: set[str] = set()
+    seen_param_texts: set[tuple[str, str]] = set()
 
     for q in output.questions:
         cleaned_text = q.text.strip()
@@ -258,7 +265,8 @@ async def generate_questions(
             continue
 
         norm_text = _normalize_question_key(cleaned_text)
-        if not norm_text or norm_text in seen_texts:
+        dedupe_key = (q.parameter_id, norm_text)
+        if not norm_text or dedupe_key in seen_param_texts:
             continue
 
         param_conflicts = conflicts_by_param.get(q.parameter_id, [])
@@ -275,7 +283,7 @@ async def generate_questions(
             if matched_conflict is not None:
                 key = _conflict_identity(matched_conflict)
                 covered_conflict_keys.add(key)
-                seen_texts.add(norm_text)
+                seen_param_texts.add(dedupe_key)
                 final_questions.append(
                     Question(
                         parameter_id=q.parameter_id,
@@ -289,7 +297,7 @@ async def generate_questions(
             continue
 
         seen_non_conflict_params.add(q.parameter_id)
-        seen_texts.add(norm_text)
+        seen_param_texts.add(dedupe_key)
         final_questions.append(
             Question(
                 parameter_id=q.parameter_id,
@@ -305,10 +313,10 @@ async def generate_questions(
             if key in covered_conflict_keys:
                 continue
             text = _build_template_question_text(finding, eligible_param_map, vague_templates)
-            norm_text = _normalize_question_key(text)
+            dedupe_key = (finding.parameter_id, _normalize_question_key(text))
             covered_conflict_keys.add(key)
-            if norm_text not in seen_texts:
-                seen_texts.add(norm_text)
+            if dedupe_key not in seen_param_texts:
+                seen_param_texts.add(dedupe_key)
                 final_questions.append(
                     Question(
                         parameter_id=finding.parameter_id,
@@ -318,10 +326,10 @@ async def generate_questions(
                 )
         elif finding.parameter_id not in seen_non_conflict_params:
             text = _build_template_question_text(finding, eligible_param_map, vague_templates)
-            norm_text = _normalize_question_key(text)
+            dedupe_key = (finding.parameter_id, _normalize_question_key(text))
             seen_non_conflict_params.add(finding.parameter_id)
-            if norm_text not in seen_texts:
-                seen_texts.add(norm_text)
+            if dedupe_key not in seen_param_texts:
+                seen_param_texts.add(dedupe_key)
                 final_questions.append(
                     Question(
                         parameter_id=finding.parameter_id,

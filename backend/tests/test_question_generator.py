@@ -534,3 +534,71 @@ def test_question_generator_propagates_service_exceptions_without_retry(
     with pytest.raises(exc_cls):
         asyncio.run(generate_questions(findings, specs, llm))
     assert llm.calls == 1
+
+
+def test_parameter_aware_deduplication_preserves_shared_vague_term_across_distinct_parameters() -> None:
+    specs = select_parameters("Website", 0.9)
+    param_map = {s.id: s for s in specs}
+    findings = [
+        Finding(
+            parameter_id="design_direction",
+            label="Design Direction",
+            status="Unclear",
+            quote="modern look",
+            reason="Vague term 'modern'.",
+            priority="Important",
+            applicability="Applicable",
+            vague_term="modern",
+        ),
+        Finding(
+            parameter_id="responsive_requirements",
+            label="Responsive Requirements",
+            status="Unclear",
+            quote="modern mobile experience",
+            reason="Vague term 'modern'.",
+            priority="Important",
+            applicability="Applicable",
+            vague_term="modern",
+        ),
+    ]
+
+    # Deterministic fallback: shared 'modern' template text must NOT drop responsive_requirements
+    fb_questions = _fallback_questions(findings, param_map)
+    assert [q.parameter_id for q in fb_questions] == [
+        "design_direction",
+        "responsive_requirements",
+    ]
+    assert fb_questions[0].text == fb_questions[1].text
+
+    # LLM path with identical text for both distinct parameters + a duplicate for the same parameter
+    shared_text = fb_questions[0].text
+    llm = _StubLLMClient(
+        [
+            QuestionGeneratorOutput(
+                questions=[
+                    Question(
+                        parameter_id="design_direction",
+                        text=shared_text,
+                        priority="Important",
+                    ),
+                    Question(
+                        parameter_id="design_direction",
+                        text=shared_text.upper(),  # Same parameter + same normalized text -> dedupe
+                        priority="Important",
+                    ),
+                    Question(
+                        parameter_id="responsive_requirements",
+                        text=shared_text,  # Distinct parameter -> must survive
+                        priority="Important",
+                    ),
+                ]
+            )
+        ]
+    )
+
+    questions, _ = asyncio.run(generate_questions(findings, specs, llm))
+    assert [q.parameter_id for q in questions] == [
+        "design_direction",
+        "responsive_requirements",
+    ]
+
