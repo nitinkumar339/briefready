@@ -559,17 +559,22 @@ def _has_contradictory_client_answers(
     param_b: str,
 ) -> bool:
     """Return True if client answers for the rule contain both sides of a contradiction."""
-    relevant_sources: list[tuple[str, str, str]] = [
+    sources_a: list[tuple[str, str, str]] = [
         ("client_answer", ans.answer_id, ans.text)
         for ans in client_answers
-        if ans.parameter_id in {param_a, param_b}
+        if ans.parameter_id == param_a
     ]
-    if not relevant_sources:
+    sources_b: list[tuple[str, str, str]] = [
+        ("client_answer", ans.answer_id, ans.text)
+        for ans in client_answers
+        if ans.parameter_id == param_b
+    ]
+    if not sources_a or not sources_b:
         return False
-    ev_a = _find_keyword_evidence(keywords_a, relevant_sources)
+    ev_a = _find_keyword_evidence(keywords_a, sources_a)
     if ev_a is None:
         return False
-    ev_b = _find_keyword_evidence(keywords_b, relevant_sources, exclude=ev_a)
+    ev_b = _find_keyword_evidence(keywords_b, sources_b, exclude=ev_a)
     if ev_b is None:
         return False
     return not (
@@ -607,21 +612,38 @@ def _detect_conflicts(
     """Detect conflicts & non-conflict rule concerns deterministically from validation_rules.json."""
     rules = load_kb_file("validation_rules.json")
     conflicts: list[Finding] = []
-    sources: list[tuple[str, str, str]] = [
-        ("original_request", "original_request", original_text),
-        *[("client_answer", ans.answer_id, ans.text) for ans in client_answers],
-    ]
+    orig_source: tuple[str, str, str] = ("original_request", "original_request", original_text)
     answer_by_id = {ans.answer_id: ans for ans in client_answers}
     findings_list = merged_findings if merged_findings is not None else []
     prev_ord_list = prev_ordinary if prev_ordinary is not None else []
 
     for pair in rules.get("conflict_pairs", []):
+        param_id = str(pair.get("parameter_a", "features"))
+        param_b = str(pair.get("parameter_b", "features"))
         keywords_a = pair.get("keywords_a", [])
         keywords_b = pair.get("keywords_b", [])
-        ev_a = _find_keyword_evidence(keywords_a, sources)
+
+        sources_a: list[tuple[str, str, str]] = [
+            orig_source,
+            *[
+                ("client_answer", ans.answer_id, ans.text)
+                for ans in client_answers
+                if ans.parameter_id == param_id
+            ],
+        ]
+        sources_b: list[tuple[str, str, str]] = [
+            orig_source,
+            *[
+                ("client_answer", ans.answer_id, ans.text)
+                for ans in client_answers
+                if ans.parameter_id == param_b
+            ],
+        ]
+
+        ev_a = _find_keyword_evidence(keywords_a, sources_a)
         if ev_a is None:
             continue
-        ev_b = _find_keyword_evidence(keywords_b, sources, exclude=ev_a)
+        ev_b = _find_keyword_evidence(keywords_b, sources_b, exclude=ev_a)
         if ev_b is None:
             continue
 
@@ -633,8 +655,6 @@ def _detect_conflicts(
         ):
             continue
 
-        param_id = str(pair.get("parameter_a", "features"))
-        param_b = str(pair.get("parameter_b", "features"))
         spec = param_map.get(param_id)
         label = spec.label if spec else param_id.replace("_", " ").title()
         applicability = spec.applicability if spec else "Applicable"

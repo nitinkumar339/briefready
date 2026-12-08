@@ -1129,3 +1129,90 @@ def test_previous_findings_multiple_entries_and_historical_evidence_preservation
     assert pg.resolution.history[-1].evidence_index == 0
 
 
+def test_conflict_detection_scopes_client_answers_to_relevant_parameters() -> None:
+    specs = select_parameters("Website", 0.9)
+    # Unrelated integrations answer mentions "user login" and "online payments", which match
+    # conflict keywords for user_authentication / features / payment_gateway, but integrations
+    # is unrelated to those conflict rules and must NOT trigger false conflicts.
+    text = "We need a static site with no login and no payments."
+    unrelated_answers = [
+        ClientAnswer(
+            answer_id="ans_int_noise",
+            parameter_id="integrations",
+            text="Keep CRM free; maybe later we research external APIs without user login or online payments.",
+        ),
+        ClientAnswer(
+            answer_id="ans_notes_tl",
+            parameter_id="timeline",
+            text="No checkout launch needed before June; separate phase handles shopping cart research.",
+        ),
+    ]
+
+    no_false_conflict, _ = validate_findings(
+        text, [], specs, client_answers=unrelated_answers
+    )
+    assert [f for f in no_false_conflict if f.status == "Conflict"] == []
+
+    # Relevant contradictory answer on user_authentication MUST trigger Conflict with exact source_ids
+    relevant_contradiction = [
+        *unrelated_answers,
+        ClientAnswer(
+            answer_id="ans_auth_portal",
+            parameter_id="user_authentication",
+            text="Members need a member portal with login.",
+        ),
+    ]
+    with_conflict, _ = validate_findings(
+        text, [], specs, client_answers=relevant_contradiction
+    )
+    conflicts = [f for f in with_conflict if f.status == "Conflict"]
+    assert len(conflicts) == 1
+    assert conflicts[0].finding_id == "conflict:no_login_vs_auth_required"
+    assert [(ev.source, ev.source_id) for ev in conflicts[0].evidence] == [
+        ("original_request", "original_request"),
+        ("client_answer", "ans_auth_portal"),
+    ]
+
+    # Resolving client_answer on user_authentication resolves the conflict cleanly even with unrelated noise
+    text_in_req = "We need a website with no login, plus a member portal."
+    pass1_conflicts, _ = validate_findings(text_in_req, [], specs)
+    assert len([f for f in pass1_conflicts if f.status == "Conflict"]) == 1
+
+    resolving_ans = ClientAnswer(
+        answer_id="ans_auth_resolve",
+        parameter_id="user_authentication",
+        text="Require user login for members only.",
+    )
+    raw_resolve = [
+        Finding(
+            parameter_id="user_authentication",
+            label="User Authentication",
+            status="Confirmed",
+            evidence=[
+                Evidence(
+                    source="client_answer",
+                    source_id="ans_auth_resolve",
+                    quote="Require user login for members only.",
+                    quote_start=0,
+                    quote_end=len("Require user login for members only."),
+                )
+            ],
+            reason="Clarified auth.",
+            priority="Important",
+            applicability="Applicable",
+        )
+    ]
+    resolved_pass2, _ = validate_findings(
+        text_in_req,
+        raw_resolve,
+        specs,
+        client_answers=[*unrelated_answers, resolving_ans],
+        previous_findings=pass1_conflicts,
+    )
+    assert [f for f in resolved_pass2 if f.status == "Conflict"] == []
+    auth = next(f for f in resolved_pass2 if f.parameter_id == "user_authentication")
+    assert auth.status == "Confirmed"
+    assert auth.resolution is not None and auth.resolution.state == "resolved"
+
+
+
