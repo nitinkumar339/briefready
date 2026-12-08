@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 from app.pipeline.extractor import ExtractedStatement
 from app.pipeline.parameter_selector import ParameterSpec
+from app.pipeline.validator import validate_vague_term
 from app.prompts.stage_prompts import build_status_labeler_prompt
 from app.schemas.analysis import Evidence, EvidenceSource, Finding
 from app.services.llm_client import LLMClient, LLMInvalidResponseError
@@ -368,6 +369,10 @@ async def label_statuses(
                         note = "(Retained as Unclear due to unresolved contradiction in previous findings.)"
                         if note not in reason:
                             reason = f"{reason} {note}".strip()
+
+                    vague_term = validate_vague_term(
+                        vague_term, [matched] if matched else []
+                    )
                 else:
                     evidence, matched, q_start, q_end = [], None, None, None
                     vague_term = None

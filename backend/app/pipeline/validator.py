@@ -58,25 +58,57 @@ def find_quote_offsets(
     return None
 
 
+def _entry_matches_quote(entry: dict[str, object], lower_quote: str) -> str | None:
+    """Return canonical KB term when `entry` matches `lower_quote` without context exceptions."""
+    term = str(entry.get("term", "")).strip()
+    if not term:
+        return None
+    if not re.search(rf"\b{re.escape(term.lower())}\b", lower_quote):
+        return None
+    raw_exceptions = entry.get("context_exceptions", [])
+    exceptions = (
+        [str(exc).lower() for exc in raw_exceptions]
+        if isinstance(raw_exceptions, list)
+        else []
+    )
+    if any(exc in lower_quote for exc in exceptions):
+        return None
+    return term
+
+
 def _detect_vague_term(quote: str) -> tuple[str, str] | None:
     """Check `quote` against vague_terms.json respecting context exceptions."""
     kb = load_kb_file("vague_terms.json")
     lower_quote = quote.lower()
 
     for entry in kb.get("vague_terms", []):
+        matched_term = _entry_matches_quote(entry, lower_quote)
+        if matched_term is not None:
+            return matched_term, str(
+                entry.get("definition", "Vague requirement requires clarification.")
+            )
+
+    return None
+
+
+def validate_vague_term(
+    raw_vague_term: str | None,
+    quotes: list[str],
+) -> str | None:
+    """Return canonical KB vague term only when present in KB and active evidence quotes."""
+    if not raw_vague_term or not raw_vague_term.strip() or not quotes:
+        return None
+
+    target_lower = raw_vague_term.strip().lower()
+    kb = load_kb_file("vague_terms.json")
+    for entry in kb.get("vague_terms", []):
         term = str(entry.get("term", "")).strip()
-        if not term:
+        if not term or term.lower() != target_lower:
             continue
-
-        pattern = rf"\b{re.escape(term.lower())}\b"
-        if not re.search(pattern, lower_quote):
-            continue
-
-        exceptions = [str(exc).lower() for exc in entry.get("context_exceptions", [])]
-        if any(exc in lower_quote for exc in exceptions):
-            continue
-
-        return term, str(entry.get("definition", "Vague requirement requires clarification."))
+        for quote in quotes:
+            if quote and _entry_matches_quote(entry, quote.lower()) is not None:
+                return term
+        return None
 
     return None
 
@@ -393,8 +425,6 @@ def _apply_evidence_rules(
     """Apply payment separation, undecided-provider, and vague-term checks."""
     status = initial_status
     reason = initial_reason
-    vague_term = initial_vague_term
-
     # When a Confirmed finding already carries clarifying client_answer evidence alongside
     # superseded original_request quotes, evaluate rules against the active client answers.
     active_evidence = evidence
@@ -402,6 +432,11 @@ def _apply_evidence_rules(
         client_evidence = [ev for ev in evidence if ev.source == "client_answer"]
         if client_evidence:
             active_evidence = client_evidence
+
+    vague_term = validate_vague_term(
+        initial_vague_term,
+        [ev.quote for ev in active_evidence],
+    )
 
     for ev in active_evidence:
         if parameter_id == "payment_gateway" and _is_freelancer_payment_term(ev.quote):

@@ -1215,4 +1215,120 @@ def test_conflict_detection_scopes_client_answers_to_relevant_parameters() -> No
     assert auth.resolution is not None and auth.resolution.state == "resolved"
 
 
+def test_validator_validates_vague_term_against_kb_quotes_case_and_multisource() -> None:
+    specs = select_parameters("Website", 0.9)
+    text = "Build a website supporting modern browsers; need custom scope and launch unclear."
+    mb_q = "modern browsers"
+    cs_q = "custom scope"
+    lu_q = "launch unclear"
+
+    ans_asap = ClientAnswer(
+        answer_id="ans_tl_asap",
+        parameter_id="timeline",
+        text="Deliver ASAP",
+    )
+
+    raw = [
+        # 1. Valid KB term "modern" hit by context_exception ("modern browsers") -> cleared, Unclear kept
+        Finding(
+            parameter_id="responsive_requirements",
+            label="Responsive Requirements",
+            status="Unclear",
+            evidence=[
+                Evidence(
+                    source="original_request",
+                    source_id="original_request",
+                    quote=mb_q,
+                    quote_start=text.index(mb_q),
+                    quote_end=text.index(mb_q) + len(mb_q),
+                )
+            ],
+            reason="Unclear compatibility details.",
+            priority="Important",
+            applicability="Applicable",
+            vague_term="modern",
+        ),
+        # 2. Unknown vague_term -> cleared, Unclear status kept intact (not invented)
+        Finding(
+            parameter_id="features",
+            label="Features",
+            status="Unclear",
+            evidence=[
+                Evidence(
+                    source="original_request",
+                    source_id="original_request",
+                    quote=cs_q,
+                    quote_start=text.index(cs_q),
+                    quote_end=text.index(cs_q) + len(cs_q),
+                )
+            ],
+            reason="Custom scope ambiguous.",
+            priority="Blocker",
+            applicability="Applicable",
+            vague_term="nonexistent_kb_term",
+        ),
+        # 3. Valid KB term "fast" absent from quote -> cleared, Unclear kept
+        Finding(
+            parameter_id="website_type",
+            label="Website Type",
+            status="Unclear",
+            evidence=[
+                Evidence(
+                    source="original_request",
+                    source_id="original_request",
+                    quote=lu_q,
+                    quote_start=text.index(lu_q),
+                    quote_end=text.index(lu_q) + len(lu_q),
+                )
+            ],
+            reason="Needs clarification.",
+            priority="Blocker",
+            applicability="Applicable",
+            vague_term="fast",
+        ),
+        # 4. Multiple source evidence items with case mismatch ("asap" vs "ASAP") -> canonical "ASAP"
+        Finding(
+            parameter_id="timeline",
+            label="Timeline",
+            status="Unclear",
+            evidence=[
+                Evidence(
+                    source="original_request",
+                    source_id="original_request",
+                    quote=lu_q,
+                    quote_start=text.index(lu_q),
+                    quote_end=text.index(lu_q) + len(lu_q),
+                ),
+                Evidence(
+                    source="client_answer",
+                    source_id="ans_tl_asap",
+                    quote="Deliver ASAP",
+                    quote_start=0,
+                    quote_end=len("Deliver ASAP"),
+                ),
+            ],
+            reason="Still urgent/unclear.",
+            priority="Blocker",
+            applicability="Applicable",
+            vague_term="asap",
+        ),
+    ]
+
+    validated, _ = validate_findings(text, raw, specs, client_answers=[ans_asap])
+    by_param = {f.parameter_id: f for f in validated}
+
+    assert by_param["responsive_requirements"].status == "Unclear"
+    assert by_param["responsive_requirements"].vague_term is None
+
+    assert by_param["features"].status == "Unclear"
+    assert by_param["features"].vague_term is None
+
+    assert by_param["website_type"].status == "Unclear"
+    assert by_param["website_type"].vague_term is None
+
+    assert by_param["timeline"].status == "Unclear"
+    assert by_param["timeline"].vague_term == "ASAP"
+
+
+
 

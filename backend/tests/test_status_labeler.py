@@ -640,3 +640,83 @@ def test_llm_exceptions_propagate_without_retry(exc: Exception) -> None:
     with pytest.raises(type(exc)):
         asyncio.run(label_statuses("Need a website.", stmts, specs, llm))
     assert llm.calls == 1
+
+
+def test_status_labeler_vague_term_kb_presence_case_and_status_preservation() -> None:
+    specs = select_parameters("Website", 0.9)
+    text = (
+        "Build a company website supporting modern browsers, with a MODERN layout, "
+        "custom features, and target launch TBD."
+    )
+    stmts = [
+        ExtractedStatement(
+            parameter_id="responsive_requirements",
+            quote="modern browsers",
+            summary="Browser support.",
+        ),
+        ExtractedStatement(
+            parameter_id="design_direction",
+            quote="MODERN layout",
+            summary="Layout style.",
+        ),
+        ExtractedStatement(
+            parameter_id="features",
+            quote="custom features",
+            summary="Features unclear.",
+        ),
+        ExtractedStatement(
+            parameter_id="timeline",
+            quote="target launch TBD",
+            summary="Timeline TBD.",
+        ),
+    ]
+
+    llm = _StubStatusLLM(
+        [
+            StatusLabelerOutput(
+                findings=[
+                    LabeledFindingDraft(
+                        statement_id="stmt_1",
+                        status="Confirmed",
+                        reason="Browser target.",
+                        vague_term="modern",  # context exception "modern browsers" -> cleared
+                    ),
+                    LabeledFindingDraft(
+                        statement_id="stmt_2",
+                        status="Unclear",
+                        reason="Subjective look.",
+                        vague_term="modern",  # valid KB term present (case-insensitive) -> kept
+                    ),
+                    LabeledFindingDraft(
+                        statement_id="stmt_3",
+                        status="Unclear",
+                        reason="Features need details.",
+                        vague_term="made_up_term",  # unknown term -> cleared, Unclear preserved
+                    ),
+                    LabeledFindingDraft(
+                        statement_id="stmt_4",
+                        status="Unclear",
+                        reason="No date given.",
+                        vague_term="ASAP",  # valid KB term NOT in quote -> cleared, Unclear preserved
+                    ),
+                ]
+            )
+        ]
+    )
+
+    findings, warnings = asyncio.run(label_statuses(text, stmts, specs, llm))
+    assert warnings == []
+    by_param = {f.parameter_id: f for f in findings}
+
+    assert by_param["responsive_requirements"].status == "Confirmed"
+    assert by_param["responsive_requirements"].vague_term is None
+
+    assert by_param["design_direction"].status == "Unclear"
+    assert by_param["design_direction"].vague_term == "modern"
+
+    assert by_param["features"].status == "Unclear"
+    assert by_param["features"].vague_term is None
+
+    assert by_param["timeline"].status == "Unclear"
+    assert by_param["timeline"].vague_term is None
+
