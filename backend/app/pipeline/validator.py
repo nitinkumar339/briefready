@@ -976,36 +976,64 @@ def validate_findings(
             )
             verified_by_param.setdefault(finding.parameter_id, []).append(updated)
 
-    # Carry forward revalidated previous findings when raw_findings did not emit
-    # a finding for that parameter_id, preserving all valid prior entries.
+    # Carry forward revalidated previous findings when EITHER:
+    # 1) raw_findings emitted no findings or only un-evidenced Missing drafts for param_id
+    #    (established Unclear > Confirmed > Missing rule: verified historical evidence
+    #    takes precedence over an un-evidenced Missing draft), OR
+    # 2) revalidated previous_findings contain valid verified evidence not emitted in
+    #    raw_findings (e.g., a resolved client_answer omitted when raw has only Unclear
+    #    original_request).
     for param_id, prev_entries in revalidated_prev_by_param.items():
-        if param_id in verified_by_param:
-            continue
         spec = param_map.get(param_id)
         if spec is not None and spec.applicability != "Applicable":
             continue
+
+        existing_group = verified_by_param.get(param_id, [])
+        existing_ev_keys = {
+            (ev.source, ev.source_id, ev.quote_start, ev.quote_end)
+            for f in existing_group
+            for ev in f.evidence
+        }
+        only_missing_emitted = bool(existing_group) and all(
+            f.status == "Missing" for f in existing_group
+        )
+
         for prev, surviving_ev in prev_entries:
-            if prev.status in ("Confirmed", "Unclear") and surviving_ev:
-                status, reason, vague_term = _apply_evidence_rules(
-                    param_id,
-                    prev.status,
-                    prev.reason,
-                    prev.vague_term,
-                    surviving_ev,
+            if prev.status not in ("Confirmed", "Unclear") or not surviving_ev:
+                continue
+
+            has_unemitted_evidence = any(
+                (ev.source, ev.source_id, ev.quote_start, ev.quote_end)
+                not in existing_ev_keys
+                for ev in surviving_ev
+            )
+            if existing_group and not only_missing_emitted and not has_unemitted_evidence:
+                continue
+
+            status, reason, vague_term = _apply_evidence_rules(
+                param_id,
+                prev.status,
+                prev.reason,
+                prev.vague_term,
+                surviving_ev,
+            )
+            carried = prev.model_copy(
+                update={
+                    "label": spec.label if spec else prev.label,
+                    "status": status,
+                    "evidence": surviving_ev,
+                    "reason": reason,
+                    "priority": spec.default_priority if spec else prev.priority,
+                    "applicability": spec.applicability if spec else prev.applicability,
+                    "vague_term": vague_term,
+                    **_legacy_quote_fields(surviving_ev),
+                }
+            )
+            verified_by_param.setdefault(param_id, []).append(carried)
+            for ev in surviving_ev:
+                existing_ev_keys.add(
+                    (ev.source, ev.source_id, ev.quote_start, ev.quote_end)
                 )
-                carried = prev.model_copy(
-                    update={
-                        "label": spec.label if spec else prev.label,
-                        "status": status,
-                        "evidence": surviving_ev,
-                        "reason": reason,
-                        "priority": spec.default_priority if spec else prev.priority,
-                        "applicability": spec.applicability if spec else prev.applicability,
-                        "vague_term": vague_term,
-                        **_legacy_quote_fields(surviving_ev),
-                    }
-                )
-                verified_by_param.setdefault(param_id, []).append(carried)
 
     # 2. Merge duplicate findings for the same parameter
     merged_findings: list[Finding] = []
@@ -1048,7 +1076,14 @@ def validate_findings(
                 evidence_pool = []
 
             combined_evidence = _dedupe_evidence(evidence_pool)
-            combined_reasons = " ".join(dict.fromkeys(f.reason for f in group if f.reason))
+            reason_sources = (
+                [f for f in group if f.status in ("Confirmed", "Unclear")]
+                if primary.status in ("Confirmed", "Unclear")
+                else group
+            )
+            combined_reasons = " ".join(
+                dict.fromkeys(f.reason for f in reason_sources if f.reason)
+            )
             vague_term = (
                 None
                 if primary.status == "Confirmed"

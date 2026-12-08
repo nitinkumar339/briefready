@@ -1330,5 +1330,287 @@ def test_validator_validates_vague_term_against_kb_quotes_case_and_multisource()
     assert by_param["timeline"].vague_term == "ASAP"
 
 
+def test_historical_resolved_client_answer_preserved_when_raw_emits_only_original_unclear() -> None:
+    specs = select_parameters("Website", 0.9)
+    text = "Need a studio site launching next month."
+    orig_q = "next month"
+    o_start = text.index(orig_q)
+    o_end = o_start + len(orig_q)
+
+    ans_tl = ClientAnswer(
+        answer_id="ans_tl_resolved",
+        parameter_id="timeline",
+        text="Launch on July 15, 2027.",
+    )
+    prior_event = ResolutionEvent(
+        previous_status="Unclear",
+        new_status="Confirmed",
+        source="client_answer",
+        source_id="ans_tl_resolved",
+        evidence_index=0,
+        explanation="Resolved in pass 2.",
+    )
+    prev_resolved = [
+        Finding(
+            finding_id="custom-tl-resolved",
+            parameter_id="timeline",
+            label="Timeline",
+            status="Confirmed",
+            evidence=[
+                Evidence(
+                    source="client_answer",
+                    source_id="ans_tl_resolved",
+                    quote="Launch on July 15, 2027.",
+                    quote_start=0,
+                    quote_end=len("Launch on July 15, 2027."),
+                )
+            ],
+            resolution=ResolutionMetadata(state="resolved", history=[prior_event]),
+            reason="Specific date provided.",
+            priority="Blocker",
+            applicability="Applicable",
+        )
+    ]
+
+    # Case A: New raw_findings emits ONLY Unclear original_request, omitting client_answer draft
+    raw_orig_only = [
+        Finding(
+            parameter_id="timeline",
+            label="Timeline",
+            status="Unclear",
+            evidence=[
+                Evidence(
+                    source="original_request",
+                    source_id="original_request",
+                    quote=orig_q,
+                    quote_start=o_start,
+                    quote_end=o_end,
+                )
+            ],
+            reason="Relative timeframe in original request.",
+            priority="Blocker",
+            applicability="Applicable",
+        )
+    ]
+    res_preserved, warn_a = validate_findings(
+        text,
+        raw_orig_only,
+        specs,
+        client_answers=[ans_tl],
+        previous_findings=prev_resolved,
+    )
+    assert warn_a == []
+    tl_a = next(f for f in res_preserved if f.parameter_id == "timeline")
+    assert tl_a.finding_id == "custom-tl-resolved"
+    assert tl_a.status == "Confirmed"
+    assert tl_a.resolution is not None
+    assert tl_a.resolution.state == "resolved"
+    assert tl_a.resolution.history == [prior_event]
+    assert [(ev.source, ev.source_id, ev.quote) for ev in tl_a.evidence] == [
+        ("client_answer", "ans_tl_resolved", "Launch on July 15, 2027."),
+        ("original_request", "original_request", orig_q),
+    ]
+
+    # Case B: Historical client_answer is absent -> invalid previous evidence dropped and finding reopens cleanly
+    res_reopened, warn_b = validate_findings(
+        text,
+        raw_orig_only,
+        specs,
+        client_answers=[],
+        previous_findings=prev_resolved,
+    )
+    assert any("ans_tl_resolved" in w for w in warn_b)
+    tl_b = next(f for f in res_reopened if f.parameter_id == "timeline")
+    assert tl_b.finding_id == "custom-tl-resolved"
+    assert tl_b.status == "Unclear"
+    assert tl_b.resolution is not None
+    assert tl_b.resolution.state == "reopened"
+    assert tl_b.resolution.history[-1].previous_status == "Confirmed"
+    assert tl_b.resolution.history[-1].new_status == "Unclear"
+    assert [(ev.source, ev.quote) for ev in tl_b.evidence] == [("original_request", orig_q)]
+
+    # Case C: Replaced/updated vague answer ("ASAP") invalidates stale July 15 quote and does not override newer answer
+    updated_vague_ans = ClientAnswer(
+        answer_id="ans_tl_resolved",
+        parameter_id="timeline",
+        text="ASAP",
+    )
+    raw_new_unclear = [
+        Finding(
+            parameter_id="timeline",
+            label="Timeline",
+            status="Confirmed",
+            evidence=[
+                Evidence(
+                    source="client_answer",
+                    source_id="ans_tl_resolved",
+                    quote="ASAP",
+                    quote_start=0,
+                    quote_end=4,
+                )
+            ],
+            reason="Updated answer.",
+            priority="Blocker",
+            applicability="Applicable",
+        )
+    ]
+    res_stale, warn_c = validate_findings(
+        text,
+        raw_new_unclear,
+        specs,
+        client_answers=[updated_vague_ans],
+        previous_findings=prev_resolved,
+    )
+    assert any("ans_tl_resolved" in w for w in warn_c)
+    tl_c = next(f for f in res_stale if f.parameter_id == "timeline")
+    assert tl_c.status == "Unclear"
+    assert tl_c.vague_term == "ASAP"
+    assert tl_c.resolution is not None and tl_c.resolution.state == "reopened"
+
+
+def test_explicit_missing_vs_surviving_historical_evidence_precedence() -> None:
+    specs = select_parameters("Website", 0.9)
+    text = "Build an e-commerce website with a modern look."
+    wt_q = "e-commerce website"
+    dd_q = "modern look"
+
+    ans_tl = ClientAnswer(
+        answer_id="ans_tl_valid",
+        parameter_id="timeline",
+        text="Launch on August 10.",
+    )
+    prev_findings = [
+        Finding(
+            finding_id="custom-tl-id",
+            parameter_id="timeline",
+            label="Timeline",
+            status="Confirmed",
+            evidence=[
+                Evidence(
+                    source="client_answer",
+                    source_id="ans_tl_valid",
+                    quote="Launch on August 10.",
+                    quote_start=0,
+                    quote_end=len("Launch on August 10."),
+                )
+            ],
+            resolution=ResolutionMetadata(
+                state="resolved",
+                history=[
+                    ResolutionEvent(
+                        previous_status="Missing",
+                        new_status="Confirmed",
+                        source="client_answer",
+                        source_id="ans_tl_valid",
+                        evidence_index=0,
+                        explanation="Confirmed in prior pass.",
+                    )
+                ],
+            ),
+            reason="Specific date confirmed.",
+            priority="Blocker",
+            applicability="Applicable",
+        ),
+        Finding(
+            finding_id="custom-dd-id",
+            parameter_id="design_direction",
+            label="Design Direction",
+            status="Unclear",
+            evidence=[
+                Evidence(
+                    source="original_request",
+                    source_id="original_request",
+                    quote=dd_q,
+                    quote_start=text.index(dd_q),
+                    quote_end=text.index(dd_q) + len(dd_q),
+                )
+            ],
+            reason="Subjective term 'modern'.",
+            priority="Important",
+            applicability="Applicable",
+            vague_term="modern",
+        ),
+        Finding(
+            finding_id="custom-wt-id",
+            parameter_id="website_type",
+            label="Website Type",
+            status="Confirmed",
+            evidence=[
+                Evidence(
+                    source="original_request",
+                    source_id="original_request",
+                    quote=wt_q,
+                    quote_start=text.index(wt_q),
+                    quote_end=text.index(wt_q) + len(wt_q),
+                )
+            ],
+            reason="Website type confirmed.",
+            priority="Blocker",
+            applicability="Applicable",
+        ),
+    ]
+
+    # Case A & B: New raw_findings explicitly emits Missing while valid historical evidence survives
+    raw_explicit_missing = [
+        Finding(
+            parameter_id="timeline",
+            label="Timeline",
+            status="Missing",
+            reason="Not mentioned in current snippet.",
+            priority="Blocker",
+            applicability="Applicable",
+        ),
+        Finding(
+            parameter_id="design_direction",
+            label="Design Direction",
+            status="Missing",
+            reason="Not mentioned in current snippet.",
+            priority="Important",
+            applicability="Applicable",
+        ),
+    ]
+    res_valid, warn_valid = validate_findings(
+        text,
+        raw_explicit_missing,
+        specs,
+        client_answers=[ans_tl],
+        previous_findings=prev_findings,
+    )
+    assert warn_valid == []
+    by_param_valid = {f.parameter_id: f for f in res_valid}
+
+    # Valid Confirmed historical evidence survives explicit Missing and keeps resolution history
+    tl = by_param_valid["timeline"]
+    assert tl.finding_id == "custom-tl-id"
+    assert tl.status == "Confirmed"
+    assert tl.evidence[0].quote == "Launch on August 10."
+    assert tl.resolution is not None and tl.resolution.state == "resolved"
+    assert "Not mentioned" not in tl.reason
+
+    # Valid Unclear historical evidence stays Unclear (never promoted to Confirmed)
+    dd = by_param_valid["design_direction"]
+    assert dd.finding_id == "custom-dd-id"
+    assert dd.status == "Unclear"
+    assert dd.vague_term == "modern"
+    assert dd.evidence[0].quote == dd_q
+    assert "Not mentioned" not in dd.reason
+
+    # Case C: When historical client_answer evidence fails revalidation, explicit Missing remains Missing (reopened)
+    res_invalid, warn_invalid = validate_findings(
+        text,
+        [raw_explicit_missing[0]],
+        specs,
+        client_answers=[],
+        previous_findings=[prev_findings[0]],
+    )
+    assert any("ans_tl_valid" in w for w in warn_invalid)
+    tl_invalid = next(f for f in res_invalid if f.parameter_id == "timeline")
+    assert tl_invalid.finding_id == "custom-tl-id"
+    assert tl_invalid.status == "Missing"
+    assert tl_invalid.evidence == []
+    assert tl_invalid.resolution is not None and tl_invalid.resolution.state == "reopened"
+
+
+
 
 
