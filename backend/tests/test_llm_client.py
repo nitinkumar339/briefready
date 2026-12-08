@@ -122,3 +122,225 @@ def test_llm_client_invalid_json_and_schema_mismatch() -> None:
         asyncio.run(run_bad_json())
     with pytest.raises(LLMInvalidResponseError):
         asyncio.run(run_bad_schema())
+
+
+def test_llm_client_strips_complete_think_block() -> None:
+    content = (
+        '<think>Consider example {"project_type": "Mobile App", "confidence": 0.2}\n'
+        "Actually this is a website.</think>\n"
+        '{"project_type": "Website", "confidence": 0.94}'
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"message": {"role": "assistant", "content": content}},
+        )
+
+    async def run() -> _SampleSchema:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as hc:
+            client = LLMClient(http_client=hc)
+            return await client.generate_json("Classify", _SampleSchema)
+
+    result = asyncio.run(run())
+    assert result.project_type == "Website"
+    assert result.confidence == 0.94
+
+
+def test_llm_client_handles_incomplete_think_blocks_safely() -> None:
+    def unclosed_no_json(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"message": {"role": "assistant", "content": "<think>still reasoning..."}},
+        )
+
+    def unclosed_with_json_inside_think(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "message": {
+                    "role": "assistant",
+                    "content": '<think>drafting {"project_type": "Website", "confidence": 0.9}',
+                }
+            },
+        )
+
+    def orphaned_closing_tag(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "message": {
+                    "role": "assistant",
+                    "content": 'unfinished reasoning prefix</think>\n{"project_type": "Website", "confidence": 0.88}',
+                }
+            },
+        )
+
+    async def call_with(handler) -> _SampleSchema:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as hc:
+            client = LLMClient(http_client=hc)
+            return await client.generate_json("Classify", _SampleSchema)
+
+    with pytest.raises(LLMInvalidResponseError):
+        asyncio.run(call_with(unclosed_no_json))
+    with pytest.raises(LLMInvalidResponseError):
+        asyncio.run(call_with(unclosed_with_json_inside_think))
+
+    recovered = asyncio.run(call_with(orphaned_closing_tag))
+    assert recovered.project_type == "Website"
+    assert recovered.confidence == 0.88
+
+
+def test_llm_client_extracts_json_from_harmless_prose_and_fences() -> None:
+    prose_content = (
+        "Here is the structured JSON output:\n"
+        "```json\n"
+        '{"project_type": "Website", "confidence": 0.87}\n'
+        "```\n"
+        "Let me know if anything else is needed."
+    )
+    plain_prose = 'Analysis result: {"project_type": "Website", "confidence": 0.85} -- done.'
+
+    def make_handler(text: str):
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                200,
+                json={"message": {"role": "assistant", "content": text}},
+            )
+
+        return handler
+
+    async def run(text: str) -> _SampleSchema:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(make_handler(text))) as hc:
+            client = LLMClient(http_client=hc)
+            return await client.generate_json("Classify", _SampleSchema)
+
+    res_fenced = asyncio.run(run(prose_content))
+    assert res_fenced.project_type == "Website"
+    assert res_fenced.confidence == 0.87
+
+    res_plain = asyncio.run(run(plain_prose))
+    assert res_plain.project_type == "Website"
+    assert res_plain.confidence == 0.85
+
+
+def test_llm_client_rejects_truncated_and_malformed_json() -> None:
+    bad_payloads = [
+        "",
+        "   \n  ",
+        '{"project_type": "Website", "confidence": ',
+        '{"outer": {"project_type": "Website", "confidence": 0.9}',
+        '{"project_type": "Website", "confidence": 0.9}, {"extra": 1}',
+        "[1, 2, 3]",
+    ]
+
+    for payload_text in bad_payloads:
+        def handler(request: httpx.Request, text: str = payload_text) -> httpx.Response:
+            return httpx.Response(
+                200,
+                json={"message": {"role": "assistant", "content": text}},
+            )
+
+        async def run(h=handler) -> None:
+            async with httpx.AsyncClient(transport=httpx.MockTransport(h)) as hc:
+                client = LLMClient(http_client=hc)
+                await client.generate_json("Classify", _SampleSchema)
+
+        with pytest.raises(LLMInvalidResponseError):
+            asyncio.run(run())
+
+
+def test_llm_client_thinking_option_and_legacy_ollama_fallback(monkeypatch) -> None:
+    from app.services import llm_client as llm_module
+
+    seen_bodies: list[dict] = []
+
+    def default_handler(request: httpx.Request) -> httpx.Response:
+        seen_bodies.append(json.loads(request.content.decode("utf-8")))
+        return httpx.Response(
+            200,
+            json={"message": {"role": "assistant", "content": '{"project_type": "Website", "confidence": 0.9}'}},
+        )
+
+    async def run_default() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(default_handler)) as hc:
+            client = LLMClient(http_client=hc)
+            await client.generate_json("Classify", _SampleSchema)
+
+    asyncio.run(run_default())
+    assert seen_bodies[0]["think"] is False
+
+    # Configurable via settings / constructor
+    seen_bodies.clear()
+    monkeypatch.setattr(llm_module.settings, "llm_think", True)
+
+    async def run_enabled() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(default_handler)) as hc:
+            client = LLMClient(http_client=hc)
+            await client.generate_json("Classify", _SampleSchema)
+
+    asyncio.run(run_enabled())
+    assert seen_bodies[0]["think"] is True
+
+    # Graceful fallback when Ollama rejects `think` field
+    fallback_bodies: list[dict] = []
+
+    def legacy_ollama_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        fallback_bodies.append(body)
+        if "think" in body:
+            return httpx.Response(400, json={"error": "unknown field 'think'"})
+        return httpx.Response(
+            200,
+            json={"message": {"role": "assistant", "content": '{"project_type": "Website", "confidence": 0.92}'}},
+        )
+
+    async def run_legacy() -> list[_SampleSchema]:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(legacy_ollama_handler)) as hc:
+            client = LLMClient(http_client=hc, think=False)
+            first = await client.generate_json("Classify 1", _SampleSchema)
+            second = await client.generate_json("Classify 2", _SampleSchema)
+            return [first, second]
+
+    results = asyncio.run(run_legacy())
+    assert len(results) == 2
+    assert results[0].confidence == 0.92
+    assert results[1].confidence == 0.92
+    # Call 1 had think -> 400 -> retry without think; Call 2 omitted think directly
+    assert len(fallback_bodies) == 3
+    assert "think" in fallback_bodies[0]
+    assert "think" not in fallback_bodies[1]
+    assert "think" not in fallback_bodies[2]
+
+
+def test_llm_client_reuses_injected_http_client_without_closing() -> None:
+    call_count = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal call_count
+        call_count += 1
+        return httpx.Response(
+            200,
+            json={
+                "message": {
+                    "role": "assistant",
+                    "content": json.dumps({"project_type": "Website", "confidence": 0.9 + call_count * 0.01}),
+                }
+            },
+        )
+
+    async def run() -> tuple[list[_SampleSchema], bool]:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as shared_client:
+            client = LLMClient(http_client=shared_client)
+            r1 = await client.generate_json("Prompt 1", _SampleSchema)
+            still_open_mid = not shared_client.is_closed
+            r2 = await client.generate_json("Prompt 2", _SampleSchema)
+            still_open_end = not shared_client.is_closed
+            assert still_open_mid and still_open_end
+            return [r1, r2], shared_client.is_closed
+
+    outputs, closed_before_exit = asyncio.run(run())
+    assert call_count == 2
+    assert closed_before_exit is False
+    assert outputs[0].confidence == pytest.approx(0.91)
+    assert outputs[1].confidence == pytest.approx(0.92)

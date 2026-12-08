@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     llm_model: str = "qwen3:8b"
     llm_timeout: float = 120.0
     llm_temperature: float = 0.1
+    llm_think: bool = False
     max_input_chars: int = 5000
     max_client_answers: int = 20
     max_client_answer_chars: int = 2000
