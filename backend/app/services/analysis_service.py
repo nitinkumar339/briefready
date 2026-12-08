@@ -6,6 +6,7 @@ import logging
 
 import httpx
 
+from app.core.config import settings
 from app.pipeline.brief_generator import generate_brief
 from app.pipeline.classifier import classify_request
 from app.pipeline.extractor import extract_statements
@@ -13,7 +14,13 @@ from app.pipeline.parameter_selector import select_parameters
 from app.pipeline.question_generator import generate_questions
 from app.pipeline.status_labeler import label_statuses
 from app.pipeline.validator import validate_findings
-from app.schemas.analysis import AnalysisResult, ClientAnswer, Evidence, Finding
+from app.schemas.analysis import (
+    AnalysisResult,
+    AnalyzeRequest,
+    ClientAnswer,
+    Evidence,
+    Finding,
+)
 from app.services.llm_client import LLMClient
 
 logger = logging.getLogger(__name__)
@@ -262,9 +269,30 @@ async def analyze_project_request(
     if not text or not text.strip():
         raise ValueError("Project request text must not be empty.")
 
+    raw_answers = list(client_answers or [])
+    raw_total_chars = sum(
+        len(ans.text) for ans in raw_answers if isinstance(ans.text, str)
+    )
+    if raw_total_chars > settings.max_total_client_answer_chars:
+        raise ValueError(
+            f"Combined client_answers text must not exceed {settings.max_total_client_answer_chars} characters."
+        )
+
+    raw_prev = list(previous_findings or [])
+    AnalyzeRequest.model_validate(
+        {
+            "text": text,
+            "client_answers": [
+                ans.model_dump() if isinstance(ans, ClientAnswer) else ans
+                for ans in raw_answers
+            ],
+            "previous_findings": raw_prev,
+        }
+    )
+
     original_text = text
-    answers = list(client_answers or [])
-    prev_findings = list(previous_findings or [])
+    answers = raw_answers
+    prev_findings = raw_prev
     warnings: list[str] = []
 
     managed_http_client: httpx.AsyncClient | None = None

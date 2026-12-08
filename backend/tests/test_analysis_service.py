@@ -8,6 +8,7 @@ import json
 import httpx
 import pytest
 
+from app.core.config import settings
 from app.pipeline.classifier import ClassificationOutput
 from app.pipeline.extractor import ExtractedStatement, ExtractionOutput
 from app.pipeline.question_generator import QuestionGeneratorOutput
@@ -583,3 +584,104 @@ def test_unresolved_conflict_remains_unresolved_if_llm_omits_conflict_context(mo
 def test_blank_request_raises_value_error() -> None:
     with pytest.raises(ValueError, match="must not be empty"):
         asyncio.run(analysis_service.analyze_project_request("   \n "))
+    with pytest.raises(ValueError, match="must not be empty"):
+        asyncio.run(analysis_service.analyze_project_request(""))
+
+
+def test_direct_service_enforces_configured_input_limits_and_raw_lengths() -> None:
+    class _UnsupportedShortCircuitLLM:
+        async def generate_json(self, prompt: str, schema, system_prompt: str = ""):
+            if schema is ClassificationOutput:
+                return ClassificationOutput(
+                    domain="Software & Technology",
+                    project_type="Mobile App",
+                    confidence=0.95,
+                )
+            raise AssertionError(f"Unexpected schema {schema}")
+
+    # 1. Overlong original request text (counting raw trailing whitespace before trimming)
+    overlong_padded = "Build a website." + (" " * (settings.max_input_chars - len("Build a website.") + 1))
+    assert len(overlong_padded) == settings.max_input_chars + 1
+    with pytest.raises(ValueError, match=str(settings.max_input_chars)):
+        asyncio.run(
+            analysis_service.analyze_project_request(
+                overlong_padded,
+                llm_client=_UnsupportedShortCircuitLLM(),
+            )
+        )
+
+    # 2. Too many client answers (> settings.max_client_answers)
+    too_many_answers = [
+        ClientAnswer(answer_id=f"ans_{i}", parameter_id="timeline", text="June")
+        for i in range(settings.max_client_answers + 1)
+    ]
+    with pytest.raises(ValueError, match=str(settings.max_client_answers)):
+        asyncio.run(
+            analysis_service.analyze_project_request(
+                "Need a website.",
+                client_answers=too_many_answers,
+                llm_client=_UnsupportedShortCircuitLLM(),
+            )
+        )
+
+    # 3. Overlong individual client answer constructed via model_construct (raw chars > max_client_answer_chars)
+    overlong_ans = ClientAnswer.model_construct(
+        answer_id="ans_long",
+        parameter_id="timeline",
+        text="x" + (" " * settings.max_client_answer_chars),
+    )
+    with pytest.raises(ValueError, match=str(settings.max_client_answer_chars)):
+        asyncio.run(
+            analysis_service.analyze_project_request(
+                "Need a website.",
+                client_answers=[overlong_ans],
+                llm_client=_UnsupportedShortCircuitLLM(),
+            )
+        )
+
+    # 4. Excessive total answer chars (> settings.max_total_client_answer_chars) counted raw before trimming
+    per_answer_len = settings.max_client_answer_chars
+    num_full = settings.max_total_client_answer_chars // per_answer_len
+    padded_answers = [
+        ClientAnswer.model_construct(
+            answer_id=f"ans_tot_{i}",
+            parameter_id="features",
+            text=("x" * (per_answer_len - 1)) + " ",
+        )
+        for i in range(num_full)
+    ] + [
+        ClientAnswer.model_construct(
+            answer_id="ans_tot_extra",
+            parameter_id="features",
+            text="y",
+        )
+    ]
+    assert sum(len(a.text) for a in padded_answers) == settings.max_total_client_answer_chars + 1
+    with pytest.raises(ValueError, match=str(settings.max_total_client_answer_chars)):
+        asyncio.run(
+            analysis_service.analyze_project_request(
+                "Need a website.",
+                client_answers=padded_answers,
+                llm_client=_UnsupportedShortCircuitLLM(),
+            )
+        )
+
+    # 5. Valid boundary values succeed
+    exact_max_text = "x" * settings.max_input_chars
+    exact_max_answers = [
+        ClientAnswer(
+            answer_id=f"ans_ok_{i}",
+            parameter_id="features",
+            text="y" * per_answer_len,
+        )
+        for i in range(num_full)
+    ]
+    res = asyncio.run(
+        analysis_service.analyze_project_request(
+            exact_max_text,
+            client_answers=exact_max_answers,
+            llm_client=_UnsupportedShortCircuitLLM(),
+        )
+    )
+    assert res.project_type == "Mobile App"
+
