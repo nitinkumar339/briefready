@@ -21,9 +21,13 @@ class Settings(BaseSettings):
     llm_provider: str = "ollama"
     llm_base_url: str = "http://localhost:11434"
     llm_model: str = "qwen3:8b"
+    gemini_api_key: str = ""
+    gemini_base_url: str = "https://generativelanguage.googleapis.com"
     llm_timeout: float = 120.0
     llm_temperature: float = 0.0
     llm_think: bool = False
+    llm_max_retries: int = 2
+    llm_retry_backoff_seconds: float = 1.0
     question_llm_phrasing_enabled: bool = False
     max_input_chars: int = 5000
     max_client_answers: int = 20
@@ -59,16 +63,32 @@ class Settings(BaseSettings):
         if not self.is_production:
             return
 
-        if not self.llm_provider.strip() or not self.llm_model.strip():
+        provider = self.llm_provider.strip().lower()
+        if not provider or not self.llm_model.strip():
             raise ValueError("LLM_PROVIDER and LLM_MODEL must be configured in production.")
 
-        parsed_llm = urlparse(self.llm_base_url.strip())
-        if parsed_llm.scheme not in ("http", "https") or not parsed_llm.netloc:
-            raise ValueError("LLM_BASE_URL must be a valid http/https URL in production.")
-        if (parsed_llm.hostname or "").lower() in _LOCALHOST_HOSTS:
-            raise ValueError(
-                "Production LLM_BASE_URL must not point to a localhost development address."
-            )
+        if provider == "gemini":
+            if not self.gemini_api_key.strip():
+                raise ValueError(
+                    "GEMINI_API_KEY must be configured when LLM_PROVIDER=gemini in production."
+                )
+            parsed_gemini = urlparse(self.gemini_base_url.strip())
+            if parsed_gemini.scheme not in ("http", "https") or not parsed_gemini.netloc:
+                raise ValueError(
+                    "GEMINI_BASE_URL must be a valid http/https URL in production."
+                )
+            if (parsed_gemini.hostname or "").lower() in _LOCALHOST_HOSTS:
+                raise ValueError(
+                    "Production GEMINI_BASE_URL must not point to a localhost development address."
+                )
+        else:
+            parsed_llm = urlparse(self.llm_base_url.strip())
+            if parsed_llm.scheme not in ("http", "https") or not parsed_llm.netloc:
+                raise ValueError("LLM_BASE_URL must be a valid http/https URL in production.")
+            if (parsed_llm.hostname or "").lower() in _LOCALHOST_HOSTS:
+                raise ValueError(
+                    "Production LLM_BASE_URL must not point to a localhost development address."
+                )
 
         raw_origins = [
             origin.strip().rstrip("/")

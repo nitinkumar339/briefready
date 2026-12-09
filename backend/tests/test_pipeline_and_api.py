@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from pathlib import Path
 
@@ -1104,3 +1105,182 @@ def test_end_to_end_api_conflict_resolution_and_nlp_source_attribution(monkeypat
     assert auth["evidence"][0]["source"] == "client_answer"
     assert auth["evidence"][0]["source_id"] == "ans_auth_1"
     assert d2["brief"]["user_authentication"] == "Require user accounts and user login"
+
+
+def test_production_config_validation_for_gemini_provider() -> None:
+    valid_gemini = core_config.Settings(
+        _env_file=None,
+        app_env="production",
+        llm_provider="gemini",
+        llm_model="gemini-3.8-flash",
+        gemini_api_key="prod-secret-placeholder",
+        allowed_origins="https://briefready.vercel.app",
+    )
+    valid_gemini.validate_production_config()
+
+    with pytest.raises(ValueError, match="GEMINI_API_KEY"):
+        core_config.Settings(
+            _env_file=None,
+            app_env="production",
+            llm_provider="gemini",
+            llm_model="gemini-3.8-flash",
+            gemini_api_key="",
+            allowed_origins="https://briefready.vercel.app",
+        ).validate_production_config()
+
+    with pytest.raises(ValueError, match="localhost"):
+        core_config.Settings(
+            _env_file=None,
+            app_env="production",
+            llm_provider="gemini",
+            llm_model="gemini-3.8-flash",
+            gemini_api_key="prod-secret-placeholder",
+            gemini_base_url="http://localhost:8080",
+            allowed_origins="https://briefready.vercel.app",
+        ).validate_production_config()
+
+
+def test_full_pipeline_and_brief_export_with_mocked_gemini_http(monkeypatch) -> None:
+    import httpx
+    from app.services.llm_client import LLMClient as RealLLMClient
+
+    req_text = "We need a modern B2B SaaS website with a $10,000 budget and launch in 8 weeks."
+    seen_calls: list[str] = []
+
+    def gemini_handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/v1beta/models/gemini-3.8-flash:generateContent"
+        assert request.headers.get("x-goog-api-key") == "test-gemini-key"
+        body = json.loads(request.content.decode("utf-8"))
+        prompt_text = body["contents"][0]["parts"][0]["text"]
+        schema_props = body["generationConfig"]["responseJsonSchema"].get("properties", {})
+
+        if "project_type" in schema_props:
+            seen_calls.append("stage1")
+            payload = {
+                "domain": "Software & Technology",
+                "project_type": "Website",
+                "confidence": 0.96,
+                "rationale": "Client requested a B2B SaaS website.",
+            }
+        elif "statements" in schema_props:
+            seen_calls.append("stage3")
+            payload = {
+                "statements": [
+                    {
+                        "parameter_id": "website_type",
+                        "quote": "B2B SaaS website",
+                        "quote_start": None,
+                        "quote_end": None,
+                        "summary": "Build a B2B SaaS website",
+                    },
+                    {
+                        "parameter_id": "design_direction",
+                        "quote": "modern",
+                        "quote_start": None,
+                        "quote_end": None,
+                        "summary": "Modern design style",
+                    },
+                    {
+                        "parameter_id": "budget",
+                        "quote": "$10,000 budget",
+                        "quote_start": None,
+                        "quote_end": None,
+                        "summary": "Budget is $10,000",
+                    },
+                    {
+                        "parameter_id": "timeline",
+                        "quote": "8 weeks",
+                        "quote_start": None,
+                        "quote_end": None,
+                        "summary": "Launch within 8 weeks",
+                    },
+                ]
+            }
+        elif "findings" in schema_props:
+            seen_calls.append("stage4")
+            # Match statement IDs dynamically from Stage 4 prompt
+            stmt_ids = []
+            for line in prompt_text.splitlines():
+                if '"statement_id"' in line:
+                    pass
+            # Read statements JSON embedded in Stage 4 prompt
+            import re
+
+            stmt_ids = re.findall(r'"statement_id":\s*"([^"]+)"', prompt_text)
+            payload = {
+                "findings": [
+                    {"statement_id": stmt_ids[0], "status": "Confirmed", "reason": "Website type explicit."},
+                    {"statement_id": stmt_ids[1], "status": "Unclear", "reason": "Vague style term.", "vague_term": "modern"},
+                    {"statement_id": stmt_ids[2], "status": "Confirmed", "reason": "Budget explicit."},
+                    {"statement_id": stmt_ids[3], "status": "Confirmed", "reason": "Timeline explicit."},
+                ]
+            }
+        else:
+            raise AssertionError(f"Unexpected Gemini schema properties: {list(schema_props)}")
+
+        return httpx.Response(
+            200,
+            json={"candidates": [{"content": {"parts": [{"text": json.dumps(payload)}]}}]},
+        )
+
+    shared_http = httpx.AsyncClient(transport=httpx.MockTransport(gemini_handler))
+    monkeypatch.setattr(
+        analysis_service,
+        "LLMClient",
+        lambda: RealLLMClient(
+            provider="gemini",
+            model="gemini-3.8-flash",
+            api_key="test-gemini-key",
+            http_client=shared_http,
+            max_retries=0,
+        ),
+    )
+
+    resp = client.post("/api/analyze", json={"text": req_text})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert seen_calls == ["stage1", "stage3", "stage4"]
+    assert data["project_type"] == "Website"
+    assert data["brief"]["budget"] == "$10,000 budget"
+    assert data["brief"]["timeline"] == "8 weeks"
+    # Vague Unclear finding must NOT enter confirmed brief
+    assert data["brief"]["design_direction"] == TO_BE_CONFIRMED
+
+    # Verify deterministic offset recovery on original_request quotes
+    budget_f = next(f for f in data["findings"] if f["parameter_id"] == "budget")
+    ev = budget_f["evidence"][0]
+    assert req_text[ev["quote_start"] : ev["quote_end"]] == ev["quote"]
+
+    export_resp = client.post(
+        "/api/briefs",
+        json={"brief": data["brief"], "questions": data["questions"], "format": "markdown"},
+    )
+    assert export_resp.status_code == 200
+    assert "$10,000" in export_resp.json()["formatted_text"]
+
+
+def test_analyze_maps_gemini_rate_limit_to_503_without_leaking_key(monkeypatch) -> None:
+    import httpx
+    from app.services.llm_client import LLMClient as RealLLMClient
+
+    def rate_limited_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(429, json={"error": {"message": "Rate limit exceeded"}})
+
+    shared_http = httpx.AsyncClient(transport=httpx.MockTransport(rate_limited_handler))
+    monkeypatch.setattr(
+        analysis_service,
+        "LLMClient",
+        lambda: RealLLMClient(
+            provider="gemini",
+            model="gemini-3.8-flash",
+            api_key="super-secret-gemini-key-xyz",
+            http_client=shared_http,
+            max_retries=0,
+        ),
+    )
+
+    resp = client.post("/api/analyze", json={"text": "Build a website for our studio."})
+    assert resp.status_code == 503
+    body = resp.json()
+    assert body["error_code"] == "AI_SERVICE_UNAVAILABLE"
+    assert "super-secret-gemini-key-xyz" not in resp.text

@@ -9,16 +9,32 @@ services:
       - key: APP_ENV
         value: production
       - key: LLM_PROVIDER
-        value: ollama
-      - key: LLM_BASE_URL
-        sync: false
+        value: gemini
       - key: LLM_MODEL
-        value: qwen3:8b
+        value: gemini-3.8-flash
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_BASE_URL
+        value: https://generativelanguage.googleapis.com
       - key: LLM_TIMEOUT
         value: "120"
       - key: LLM_TEMPERATURE
-        value: "0.1"
+        value: "0"
+      - key: LLM_THINK
+        value: "false"
+      - key: LLM_MAX_RETRIES
+        value: "2"
+      - key: LLM_RETRY_BACKOFF_SECONDS
+        value: "1.0"
+      - key: QUESTION_LLM_PHRASING_ENABLED
+        value: "false"
       - key: MAX_INPUT_CHARS
         value: "5000"
+      - key: MAX_CLIENT_ANSWERS
+        value: "20"
+      - key: MAX_CLIENT_ANSWER_CHARS
+        value: "2000"
+      - key: MAX_TOTAL_CLIENT_ANSWER_CHARS
+        value: "10000"
       - key: ALLOWED_ORIGINS
         sync: false
