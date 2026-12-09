@@ -6,8 +6,11 @@ import {
   ApiTimeoutError,
   DEFAULT_ANALYZE_TIMEOUT_MS,
   DEFAULT_EXPORT_TIMEOUT_MS,
+  LOCAL_API_BASE_URL,
+  PRODUCTION_API_BASE_URL,
   analyzeProjectRequest,
   exportBrief,
+  resolveApiBaseUrl,
 } from "../src/lib/api";
 import { DRAFT_NOTICE, TO_BE_CONFIRMED, type ProjectBrief } from "../src/types/analysis";
 
@@ -31,6 +34,30 @@ const MOCK_BRIEF: ProjectBrief = {
   budget: TO_BE_CONFIRMED,
   maintenance: TO_BE_CONFIRMED,
 };
+
+test("resolveApiBaseUrl uses Render URL in production and localhost in local development", () => {
+  assert.equal(resolveApiBaseUrl(undefined, "production"), PRODUCTION_API_BASE_URL);
+  assert.equal(resolveApiBaseUrl("", "production"), PRODUCTION_API_BASE_URL);
+  assert.equal(resolveApiBaseUrl("http://localhost:8000", "production"), PRODUCTION_API_BASE_URL);
+  assert.equal(
+    resolveApiBaseUrl("https://briefready-66hp.onrender.com/", "production"),
+    "https://briefready-66hp.onrender.com"
+  );
+  assert.equal(resolveApiBaseUrl(undefined, "development"), LOCAL_API_BASE_URL);
+  assert.equal(resolveApiBaseUrl("http://127.0.0.1:8080/", "development"), "http://127.0.0.1:8080");
+
+  const prevApiUrl = process.env.NEXT_PUBLIC_API_URL;
+  process.env.NEXT_PUBLIC_API_URL = "https://briefready-66hp.onrender.com/";
+  try {
+    assert.equal(resolveApiBaseUrl(), "https://briefready-66hp.onrender.com");
+  } finally {
+    if (prevApiUrl === undefined) {
+      delete process.env.NEXT_PUBLIC_API_URL;
+    } else {
+      process.env.NEXT_PUBLIC_API_URL = prevApiUrl;
+    }
+  }
+});
 
 test("timeout defaults match backend and local Qwen3 inference envelope", () => {
   assert.equal(DEFAULT_ANALYZE_TIMEOUT_MS, 240_000);

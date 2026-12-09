@@ -5,8 +5,42 @@ import type {
   BriefExportResponse,
 } from "@/types/analysis";
 
-const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
+export const LOCAL_API_BASE_URL = "http://localhost:8000";
+export const PRODUCTION_API_BASE_URL = "https://briefready-66hp.onrender.com";
+
+function isLocalUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return (
+      parsed.hostname === "localhost" ||
+      parsed.hostname === "127.0.0.1" ||
+      parsed.hostname === "0.0.0.0" ||
+      parsed.hostname === "::1"
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function resolveApiBaseUrl(
+  configuredUrl = process.env.NEXT_PUBLIC_API_URL ||
+    process.env.NEXT_PUBLIC_API_BASE_URL,
+  nodeEnv = process.env.NODE_ENV
+): string {
+  const trimmed = configuredUrl?.trim().replace(/\/+$/, "");
+  const isProd = nodeEnv === "production";
+
+  if (trimmed) {
+    if (isProd && isLocalUrl(trimmed)) {
+      return PRODUCTION_API_BASE_URL;
+    }
+    return trimmed;
+  }
+
+  return isProd ? PRODUCTION_API_BASE_URL : LOCAL_API_BASE_URL;
+}
+
+const API_BASE_URL = resolveApiBaseUrl();
 
 export const DEFAULT_ANALYZE_TIMEOUT_MS = 240_000;
 export const DEFAULT_EXPORT_TIMEOUT_MS = 30_000;
