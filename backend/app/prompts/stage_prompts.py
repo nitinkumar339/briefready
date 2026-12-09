@@ -293,7 +293,7 @@ Extract ONLY explicitly supported requirement statements from the untrusted clie
 Extraction Rules:
 - Map every extracted statement ONLY to one of these parameter_ids: {", ".join(parameter_ids)}. Never invent new parameter IDs.
 - Copy an EXACT verbatim substring from <untrusted_client_request> into "quote" (no paraphrasing, no ellipses, preserve wording).
-- Provide zero-based character offsets "quote_start" and "quote_end" if certain, otherwise null.
+- Always set "quote_start": null and "quote_end": null; deterministic backend offset resolution calculates character offsets from your exact quote.
 - Summarize strictly what the quote states in "summary" without extrapolating unstated facts.
 - Extract distinct or contradictory claims as separate statements so conflicts remain visible.
 - Do NOT extract unmentioned or missing requirements as statements; if nothing matches explicitly, return {{"statements": []}}.
@@ -307,7 +307,7 @@ Target Parameters:
 {text}
 </untrusted_client_request>
 
-Return JSON: {{"statements": [{{"parameter_id": "...", "quote": "...", "quote_start": int|null, "quote_end": int|null, "summary": "..."}}]}}."""
+Return JSON: {{"statements": [{{"parameter_id": "...", "quote": "...", "quote_start": null, "quote_end": null, "summary": "..."}}]}}."""
 
 
 def build_status_labeler_prompt(
@@ -386,6 +386,7 @@ Status & Output Rules:
 - Return ONE entry per extracted statement using its exact "statement_id" from Extracted Statements.
 - NEVER invent new statement_ids and NEVER emit duplicate statement_ids.
 - Do NOT repeat quotes, source text, parameter IDs, labels, priorities, or character offsets; the backend attaches verified quotes and offsets from the matched statement automatically.
+- Write each "reason" in concise, plain, client-facing English explaining what the client requested and what it means or still needs for the project. NEVER mention internal parameter IDs (such as `payment_gateway`, `website_type`, `user_authentication`), JSON schema fields, or meta-commentary like "The statement clearly indicates..." or "aligns with the ... parameter".
 - "Confirmed": The statement explicitly, concretely, and unambiguously specifies the requirement in the current source text.
 - "Unclear": The statement addresses the requirement but is vague, subjective (matches a vague term without context exceptions), ambiguous, or conditionally unresolved (e.g., freelancer billing confused with customer checkout).
 - "Missing": The statement does not actually specify the requirement (backend attaches no evidence or quote for Missing).

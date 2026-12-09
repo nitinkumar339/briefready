@@ -109,7 +109,7 @@ def test_vague_term_detection_and_context_exception() -> None:
 
 
 def test_conflict_detection_preserves_both_quotes() -> None:
-    text = "We need a static website with no login, but customers must have user login and online payments."
+    text = "We need no login and no checkout, but customers must have user login and Stripe payments."
     specs = select_parameters("Website", 0.9)
     validated, _ = validate_findings(text, [], specs)
 
@@ -620,14 +620,14 @@ def test_vague_or_unverified_client_answer_does_not_upgrade_unclear() -> None:
 
 
 def test_conflict_matching_exact_id_sorted_pair_and_no_single_param_false_match() -> None:
-    text = "We need a static website with online payments."
+    text = "We want no checkout, or actually accept payments with Stripe."
     specs = select_parameters("Website", 0.9)
 
     prior_event = ResolutionEvent(
         previous_status="Missing",
         new_status="Conflict",
         source="conflict_rule",
-        source_id="static_vs_ecommerce_or_auth",
+        source_id="no_payments_vs_online_checkout",
         evidence_index=None,
         explanation="Initial conflict.",
     )
@@ -635,9 +635,9 @@ def test_conflict_matching_exact_id_sorted_pair_and_no_single_param_false_match(
     # 1. Exact conflict ID match preserves history
     prev_exact = [
         Finding(
-            finding_id="conflict:static_vs_ecommerce_or_auth",
-            parameter_id="website_type",
-            label="Website Type",
+            finding_id="conflict:no_payments_vs_online_checkout",
+            parameter_id="payment_gateway",
+            label="Payment Gateway",
             status="Conflict",
             resolution=ResolutionMetadata(state="unresolved", history=[prior_event]),
             reason="Initial conflict.",
@@ -647,16 +647,16 @@ def test_conflict_matching_exact_id_sorted_pair_and_no_single_param_false_match(
     ]
     res_exact, _ = validate_findings(text, [], specs, previous_findings=prev_exact)
     conflict_exact = next(f for f in res_exact if f.status == "Conflict")
-    assert conflict_exact.finding_id == "conflict:static_vs_ecommerce_or_auth"
+    assert conflict_exact.finding_id == "conflict:no_payments_vs_online_checkout"
     assert conflict_exact.resolution is not None
     assert len(conflict_exact.resolution.history) == 1
 
     # 2. Sorted parameter pair match preserves ID and history
     prev_pair = [
         Finding(
-            finding_id="conflict:features:website_type",
-            parameter_id="website_type",
-            label="Website Type",
+            finding_id="conflict:payment_gateway:payment_gateway",
+            parameter_id="payment_gateway",
+            label="Payment Gateway",
             status="Conflict",
             resolution=ResolutionMetadata(state="unresolved", history=[prior_event]),
             reason="Pair conflict.",
@@ -666,26 +666,26 @@ def test_conflict_matching_exact_id_sorted_pair_and_no_single_param_false_match(
     ]
     res_pair, _ = validate_findings(text, [], specs, previous_findings=prev_pair)
     conflict_pair = next(f for f in res_pair if f.status == "Conflict")
-    assert conflict_pair.finding_id == "conflict:features:website_type"
+    assert conflict_pair.finding_id == "conflict:payment_gateway:payment_gateway"
     assert conflict_pair.resolution is not None
     assert len(conflict_pair.resolution.history) == 1
 
-    # 3. Different conflict sharing only one parameter ('website_type') must NOT match
+    # 3. Different conflict sharing only one parameter ('payment_gateway') must NOT match
     prev_unrelated = [
         Finding(
-            finding_id="conflict:other_website_only_rule",
-            parameter_id="website_type",
-            label="Website Type",
+            finding_id="conflict:other_payment_only_rule",
+            parameter_id="payment_gateway",
+            label="Payment Gateway",
             status="Conflict",
             resolution=ResolutionMetadata(state="unresolved", history=[prior_event]),
-            reason="Different website_type conflict.",
+            reason="Different payment_gateway conflict.",
             priority="Blocker",
             applicability="Applicable",
         )
     ]
     res_unrelated, _ = validate_findings(text, [], specs, previous_findings=prev_unrelated)
     conflict_unrelated = next(f for f in res_unrelated if f.status == "Conflict")
-    assert conflict_unrelated.finding_id == "conflict:static_vs_ecommerce_or_auth"
+    assert conflict_unrelated.finding_id == "conflict:no_payments_vs_online_checkout"
     assert conflict_unrelated.resolution is None
 
 
@@ -1609,6 +1609,232 @@ def test_explicit_missing_vs_surviving_historical_evidence_precedence() -> None:
     assert tl_invalid.status == "Missing"
     assert tl_invalid.evidence == []
     assert tl_invalid.resolution is not None and tl_invalid.resolution.state == "reopened"
+
+
+def test_bakery_conflict_resolved_when_answer_selects_online_payments_with_simple_modifier() -> None:
+    text = (
+        "Hi! We need a modern e-commerce website for our local bakery with online payments "
+        "and a daily pastry menu. Maybe let customers log in for loyalty points, but keep it "
+        "a simple static site if possible. Looking to launch next month."
+    )
+    specs = select_parameters("Website", 0.9)
+
+    pass1, _ = validate_findings(text, [], specs)
+    assert all(f.status != "Conflict" for f in pass1)
+    wt1 = next(f for f in pass1 if f.parameter_id == "website_type")
+    assert wt1.status == "Unclear"
+    assert len(wt1.evidence) >= 2
+
+    ans_text = (
+        "Prioritize online payments and ordering functionality. Customer login and loyalty points "
+        "are optional and should be excluded from the initial version. The website should remain "
+        "as simple as possible while supporting online payments."
+    )
+    ans = ClientAnswer(
+        answer_id="ans_website_type_1",
+        parameter_id="website_type",
+        text=ans_text,
+    )
+    raw_pass2 = [
+        Finding(
+            parameter_id="website_type",
+            label="Website Type",
+            status="Confirmed",
+            evidence=[
+                Evidence(
+                    source="client_answer",
+                    source_id="ans_website_type_1",
+                    quote=ans_text,
+                    quote_start=0,
+                    quote_end=len(ans_text),
+                )
+            ],
+            reason="Client prioritized online payments and ordering.",
+            priority="Blocker",
+            applicability="Applicable",
+        )
+    ]
+
+    pass2, _ = validate_findings(
+        text,
+        raw_pass2,
+        specs,
+        client_answers=[ans],
+        previous_findings=pass1,
+    )
+
+    assert all(f.status != "Conflict" for f in pass2)
+    wt = next(f for f in pass2 if f.parameter_id == "website_type")
+    assert wt.status == "Unclear"
+    assert wt.vague_term == "simple"
+    assert wt.finding_id == "finding:website_type"
+    assert any(ev.source == "client_answer" and ev.source_id == "ans_website_type_1" for ev in wt.evidence)
+    assert any(ev.source == "original_request" and ev.source_id == "original_request" for ev in wt.evidence)
+    assert wt.resolution is not None
+    assert wt.resolution.state == "unresolved"
+
+
+def test_ambiguous_unclear_answer_does_not_resolve_conflict() -> None:
+    text = (
+        "We want online payments for our bakery, but keep it a simple static site if possible."
+    )
+    specs = select_parameters("Website", 0.9)
+    pass1, _ = validate_findings(text, [], specs)
+    wt1 = next(f for f in pass1 if f.parameter_id == "website_type")
+    assert wt1.status == "Unclear"
+
+    ans_text = "Make it a simple site and decide the details later."
+    ans = ClientAnswer(
+        answer_id="ans_wt_ambiguous",
+        parameter_id="website_type",
+        text=ans_text,
+    )
+    raw_pass2 = [
+        Finding(
+            parameter_id="website_type",
+            label="Website Type",
+            status="Unclear",
+            evidence=[
+                Evidence(
+                    source="client_answer",
+                    source_id="ans_wt_ambiguous",
+                    quote=ans_text,
+                    quote_start=0,
+                    quote_end=len(ans_text),
+                )
+            ],
+            reason="Ambiguous simple site preference.",
+            priority="Blocker",
+            applicability="Applicable",
+            vague_term="simple",
+        )
+    ]
+
+    pass2, _ = validate_findings(
+        text,
+        raw_pass2,
+        specs,
+        client_answers=[ans],
+        previous_findings=pass1,
+    )
+    wt2 = next(f for f in pass2 if f.parameter_id == "website_type")
+    assert wt2.status == "Unclear"
+
+
+def test_client_answer_selecting_static_site_and_rejecting_online_payments_resolves_conflict() -> None:
+    text = (
+        "We want online payments for our bakery, but keep it a simple static site if possible."
+    )
+    specs = select_parameters("Website", 0.9)
+    pass1, _ = validate_findings(text, [], specs)
+    assert next(f for f in pass1 if f.parameter_id == "website_type").status == "Unclear"
+
+    ans_text = "Informational bakery showcase website only, no online payments or user login."
+    ans = ClientAnswer(
+        answer_id="ans_wt_static",
+        parameter_id="website_type",
+        text=ans_text,
+    )
+    raw_pass2 = [
+        Finding(
+            parameter_id="website_type",
+            label="Website Type",
+            status="Confirmed",
+            evidence=[
+                Evidence(
+                    source="client_answer",
+                    source_id="ans_wt_static",
+                    quote=ans_text,
+                    quote_start=0,
+                    quote_end=len(ans_text),
+                )
+            ],
+            reason="Client selected static informational site without payments.",
+            priority="Blocker",
+            applicability="Applicable",
+        )
+    ]
+
+    pass2, _ = validate_findings(
+        text,
+        raw_pass2,
+        specs,
+        client_answers=[ans],
+        previous_findings=pass1,
+    )
+    assert all(f.status != "Conflict" for f in pass2)
+    wt = next(f for f in pass2 if f.parameter_id == "website_type")
+    assert wt.status == "Confirmed"
+    assert wt.resolution is not None and wt.resolution.state == "resolved"
+    assert any(ev.source == "client_answer" and ev.source_id == "ans_wt_static" for ev in wt.evidence)
+
+
+def test_client_answer_supporting_both_contradictory_sides_keeps_conflict() -> None:
+    text = (
+        "We want online payments for our bakery, but keep it a simple static site if possible."
+    )
+    specs = select_parameters("Website", 0.9)
+    pass1, _ = validate_findings(text, [], specs)
+    assert next(f for f in pass1 if f.parameter_id == "website_type").status == "Unclear"
+
+    ans_text = "Keep it a static site and also support online payments."
+    ans = ClientAnswer(
+        answer_id="ans_wt_both",
+        parameter_id="website_type",
+        text=ans_text,
+    )
+    raw_pass2 = [
+        Finding(
+            parameter_id="website_type",
+            label="Website Type",
+            status="Confirmed",
+            evidence=[
+                Evidence(
+                    source="client_answer",
+                    source_id="ans_wt_both",
+                    quote=ans_text,
+                    quote_start=0,
+                    quote_end=len(ans_text),
+                )
+            ],
+            reason="Client restated both conflicting requirements.",
+            priority="Blocker",
+            applicability="Applicable",
+        )
+    ]
+
+    pass2, _ = validate_findings(
+        text,
+        raw_pass2,
+        specs,
+        client_answers=[ans],
+        previous_findings=pass1,
+    )
+    wt2 = next(f for f in pass2 if f.parameter_id == "website_type")
+    assert wt2.status == "Unclear"
+
+
+def test_sanitize_client_reason_removes_internal_parameter_ids() -> None:
+    text = "We need online payments with Stripe."
+    specs = select_parameters("Website", 0.9)
+    raw = [
+        Finding(
+            parameter_id="payment_gateway",
+            label="Payment Gateway",
+            status="Confirmed",
+            quote="online payments with Stripe",
+            reason="The statement clearly indicates the website requires online payment functionality, which aligns with the 'payment_gateway' parameter.",
+            priority="Important",
+            applicability="Applicable",
+        )
+    ]
+    validated, _ = validate_findings(text, raw, specs)
+    pg = next(f for f in validated if f.parameter_id == "payment_gateway")
+    assert "payment_gateway" not in pg.reason
+    assert "parameter" not in pg.reason.lower()
+    assert "The statement" not in pg.reason
+    assert "online payment functionality" in pg.reason
+
 
 
 

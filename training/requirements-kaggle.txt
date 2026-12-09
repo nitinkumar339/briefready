@@ -1,0 +1,10 @@
+# Pinned dependencies for Kaggle single NVIDIA Tesla T4 (14.56 GB VRAM)
+# Note: Kaggle pre-installs PyTorch with CUDA; install/pin HF + QLoRA packages below.
+transformers==4.51.3
+peft==0.15.2
+bitsandbytes==0.45.5
+accelerate==1.6.0
+datasets==3.5.0
+safetensors==0.5.3
+pydantic==2.11.3
+sentencepiece==0.2.0

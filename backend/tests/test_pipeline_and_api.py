@@ -1284,3 +1284,27 @@ def test_analyze_maps_gemini_rate_limit_to_503_without_leaking_key(monkeypatch) 
     body = resp.json()
     assert body["error_code"] == "AI_SERVICE_UNAVAILABLE"
     assert "super-secret-gemini-key-xyz" not in resp.text
+
+
+def test_production_config_allows_same_vm_ollama_only_when_opted_in() -> None:
+    same_vm_prod = core_config.Settings(
+        _env_file=None,
+        app_env="production",
+        llm_provider="ollama",
+        llm_base_url="http://127.0.0.1:11434",
+        llm_model="qwen3:8b",
+        allow_local_llm_in_production=True,
+        allowed_origins="https://briefready.vercel.app",
+    )
+    same_vm_prod.validate_production_config()
+
+    with pytest.raises(ValueError, match="wildcards"):
+        core_config.Settings(
+            _env_file=None,
+            app_env="production",
+            llm_provider="ollama",
+            llm_base_url="http://127.0.0.1:11434",
+            llm_model="qwen3:8b",
+            allow_local_llm_in_production=True,
+            allowed_origins="*",
+        ).validate_production_config()

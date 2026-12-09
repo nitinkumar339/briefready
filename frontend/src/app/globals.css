@@ -288,6 +288,102 @@ html {
   animation: workspaceFadeIn 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
+/* Workspace live ambient & micro-interaction animations (transform & opacity only) */
+@keyframes workspaceRibbonFlowLeft {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.84;
+  }
+  50% {
+    transform: translate3d(8px, -10px, 0) scale(1.025);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(2px, 6px, 0) scale(0.99);
+    opacity: 0.86;
+  }
+}
+
+@keyframes workspaceRibbonFlowRight {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.84;
+  }
+  50% {
+    transform: translate3d(-8px, 10px, 0) scale(1.025);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(-2px, -6px, 0) scale(0.99);
+    opacity: 0.86;
+  }
+}
+
+@keyframes workspaceRibbonCorePulse {
+  0%,
+  100% {
+    opacity: 0.82;
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    opacity: 1;
+    transform: translate3d(0, -4px, 0);
+  }
+}
+
+@keyframes workspacePanelBreathe {
+  0%,
+  100% {
+    opacity: 0.68;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.003);
+  }
+}
+
+@keyframes workspaceSpin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+.workspace-ribbon-left {
+  transform-origin: left center;
+  will-change: transform, opacity;
+  animation: workspaceRibbonFlowLeft 14s ease-in-out infinite alternate;
+}
+
+.workspace-ribbon-right {
+  transform-origin: right center;
+  will-change: transform, opacity;
+  animation: workspaceRibbonFlowRight 15s ease-in-out infinite alternate;
+}
+
+.workspace-ribbon-core {
+  will-change: transform, opacity;
+  animation: workspaceRibbonCorePulse 9s ease-in-out infinite;
+}
+
+.workspace-panel-glow {
+  will-change: opacity, transform;
+  animation: workspacePanelBreathe 7s ease-in-out infinite;
+}
+
+.workspace-spinner {
+  will-change: transform;
+  animation: workspaceSpin 0.9s linear infinite;
+}
+
+.workspace-ambient-spotlight {
+  will-change: transform, opacity;
+  transition: opacity 0.55s ease;
+}
+
 /* Landing page cursor trail canvas guardrails */
 @media (hover: hover) and (pointer: fine) {
   html.has-navigate-cursor,
@@ -306,9 +402,30 @@ html {
 }
 
 @media (hover: none), (pointer: coarse) {
-  .landing-cursor-canvas {
+  .landing-cursor-canvas,
+  .workspace-ambient-spotlight {
     display: none !important;
   }
+}
+
+html.workspace-page.has-navigate-cursor,
+html.workspace-page.has-navigate-cursor * {
+  cursor: auto !important;
+}
+
+html.workspace-page.has-navigate-cursor input,
+html.workspace-page.has-navigate-cursor textarea {
+  cursor: text !important;
+}
+
+html.workspace-page.has-navigate-cursor a,
+html.workspace-page.has-navigate-cursor button,
+html.workspace-page.has-navigate-cursor [role="button"] {
+  cursor: pointer !important;
+}
+
+html.workspace-page .landing-cursor-canvas {
+  display: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -329,12 +446,21 @@ html {
   .scroll-cue-bar,
   .workspace-progress-bar,
   .workspace-enter,
+  .workspace-ribbon-left,
+  .workspace-ribbon-right,
+  .workspace-ribbon-core,
+  .workspace-panel-glow,
+  .workspace-spinner,
   .curtain-overlay[data-phase="closing"],
   .curtain-overlay[data-phase="opening"] {
     animation: none !important;
     opacity: 1 !important;
     transform: none !important;
     filter: none !important;
+  }
+
+  .workspace-ambient-spotlight {
+    display: none !important;
   }
 
   .workspace-progress-bar {
@@ -346,7 +472,9 @@ html {
   .btn-ember-gradient,
   .cta-arrow,
   .spotlight-glow,
-  .spotlight-edge {
+  .spotlight-edge,
+  .workspace-sample-card,
+  .workspace-analyze-btn {
     transition: none !important;
     opacity: 1 !important;
     transform: none !important;

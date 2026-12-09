@@ -16,11 +16,7 @@ export function EvidenceSnippet({
   const evidenceItems = finding.evidence ?? [];
 
   if (evidenceItems.length === 0 && !finding.quote) {
-    return (
-      <p className="mt-2.5 text-xs italic text-[#B9B3B0]/80">
-        No quote in original request (Missing requirement — no evidence fabricated).
-      </p>
-    );
+    return null;
   }
 
   const renderContext = (
@@ -38,28 +34,23 @@ export function EvidenceSnippet({
       end > start;
 
     const before = hasOffsets
-      ? sourceText.slice(Math.max(0, start - 30), start)
+      ? sourceText.slice(Math.max(0, start - 32), start)
       : "";
     const after = hasOffsets
-      ? sourceText.slice(end, Math.min(sourceText.length, end + 30))
+      ? sourceText.slice(end, Math.min(sourceText.length, end + 32))
       : "";
 
     return (
-      <div className="mt-2.5 min-w-0 rounded-r-md border-l-2 border-[#E5531B]/65 bg-white/[0.025] py-2.5 pl-3.5 pr-3 text-xs text-[#B9B3B0]">
-        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-medium text-[#FFFFFF]">
-          <span>{label ?? "Verified Evidence Quote"}</span>
-          {hasOffsets && (
-            <span className="font-mono text-[10px] tracking-[0.04em] text-[#B9B3B0]/85">
-              chars {start}–{end}
-            </span>
-          )}
+      <div className="mt-2.5 min-w-0 rounded-lg border border-white/[0.08] bg-white/[0.02] px-3.5 py-2.5 text-xs text-[#B9B3B0]">
+        <div className="text-[11px] font-medium text-[#D8D3D0]">
+          {label ?? "Supporting quote"}
         </div>
-        <p className="mt-1.5 leading-relaxed wrap-anywhere">
-          {before && <span className="text-[#B9B3B0]/75">…{before}</span>}
-          <mark className="wrap-anywhere rounded bg-[#FF6A1A]/22 px-1.5 py-0.5 font-medium text-white">
-            {quote}
+        <p className="mt-1 leading-relaxed wrap-anywhere">
+          {before && <span className="text-[#B9B3B0]/70">…{before}</span>}
+          <mark className="wrap-anywhere rounded bg-[#FF6A1A]/18 px-1.5 py-0.5 font-medium text-white">
+            &ldquo;{quote}&rdquo;
           </mark>
-          {after && <span className="text-[#B9B3B0]/75">{after}…</span>}
+          {after && <span className="text-[#B9B3B0]/70">{after}…</span>}
         </p>
       </div>
     );
@@ -74,10 +65,10 @@ export function EvidenceSnippet({
             ? (answersById?.[ev.source_id] ?? "")
             : originalText;
           const label = isAnswer
-            ? `Client Answer (${ev.source_id})`
+            ? "From your follow-up answer"
             : finding.status === "Conflict"
-              ? `Original Request · Quote ${idx + 1}`
-              : "Original Request";
+              ? `Statement ${idx + 1} from your description`
+              : "From your project description";
 
           return (
             <div key={`${ev.source}-${ev.source_id}-${ev.quote_start}-${ev.quote_end}-${idx}`}>
@@ -103,7 +94,9 @@ export function EvidenceSnippet({
           originalText,
           finding.quote_start,
           finding.quote_end,
-          finding.status === "Conflict" ? "Quote 1" : "Verified Evidence Quote"
+          finding.status === "Conflict"
+            ? "Statement 1 from your description"
+            : "From your project description"
         )}
       {finding.quote_2 &&
         renderContext(
@@ -111,7 +104,9 @@ export function EvidenceSnippet({
           originalText,
           finding.quote_2_start,
           finding.quote_2_end,
-          finding.status === "Conflict" ? "Conflicting Quote 2" : "Additional Evidence"
+          finding.status === "Conflict"
+            ? "Conflicting statement 2"
+            : "Additional supporting quote"
         )}
     </div>
   );

@@ -685,3 +685,45 @@ def test_config_defaults_and_env_example_for_kb_first_and_zero_temperature(monke
     assert "LLM_TEMPERATURE=0" in env_example
     assert "QUESTION_LLM_PHRASING_ENABLED=false" in env_example
 
+
+def test_context_aware_timeline_and_bakery_tradeoff_questions(monkeypatch) -> None:
+    from app.core import config as core_config
+
+    monkeypatch.setattr(core_config.settings, "question_llm_phrasing_enabled", False)
+    specs = select_parameters("Website", 0.9)
+    findings = [
+        Finding(
+            parameter_id="website_type",
+            label="Website Type",
+            status="Unclear",
+            quote="simple static site",
+            quote_2="online payments",
+            reason="You mentioned both a simple static site and online payments for your bakery menu.",
+            priority="Blocker",
+            applicability="Applicable",
+        ),
+        Finding(
+            parameter_id="timeline",
+            label="Timeline",
+            status="Unclear",
+            quote="Looking to launch next month",
+            reason="Target month is mentioned without a specific date.",
+            priority="Important",
+            applicability="Applicable",
+        ),
+    ]
+    llm = _StubLLMClient([])
+    questions, _ = asyncio.run(generate_questions(findings, specs, llm))
+
+    wt_q = next(q for q in questions if q.parameter_id == "website_type")
+    assert (
+        wt_q.text
+        == "Would you like customers to place orders and pay directly on your website, or should the website only display your bakery's products and menu?"
+    )
+
+    tl_q = next(q for q in questions if q.parameter_id == "timeline")
+    assert (
+        tl_q.text
+        == "You mentioned launching next month. Do you have a specific launch date in mind?"
+    )
+

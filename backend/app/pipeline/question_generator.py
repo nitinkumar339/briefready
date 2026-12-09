@@ -127,10 +127,50 @@ def _build_template_question_text(
             f"There appears to be a conflict regarding {finding.label} "
             f"('{q1}' vs '{q2}'). Which requirement should apply?"
         )
+
+    # Neutral clarification for static-site vs. online ordering/payment scope trade-offs
+    if finding.parameter_id == "website_type" and finding.status == "Unclear":
+        ev_text = " ".join(
+            [
+                finding.reason or "",
+                finding.quote or "",
+                finding.quote_2 or "",
+                *(ev.quote for ev in (finding.evidence or [])),
+            ]
+        ).lower()
+        if ("static" in ev_text or "brochure" in ev_text) and (
+            "payment" in ev_text or "checkout" in ev_text or "ecommerce" in ev_text or "e-commerce" in ev_text
+        ):
+            if any(w in ev_text for w in ("bakery", "pastry", "menu")):
+                return (
+                    "Would you like customers to place orders and pay directly on your website, "
+                    "or should the website only display your bakery's products and menu?"
+                )
+            return (
+                "Would you like customers to place orders and pay directly on your website, "
+                "or should the website only display your products and services?"
+            )
+
     if finding.vague_term and finding.vague_term.lower() in vague_templates:
         return vague_templates[finding.vague_term.lower()]
+
     if finding.parameter_id in param_map:
-        return param_map[finding.parameter_id].question_template
+        base_question = param_map[finding.parameter_id].question_template
+        quote_text = (
+            finding.quote.strip()
+            if finding.quote and finding.quote.strip()
+            else next(
+                (ev.quote.strip() for ev in (finding.evidence or []) if ev.quote and ev.quote.strip()),
+                "",
+            )
+        )
+        if finding.status == "Unclear" and quote_text:
+            lower_q = quote_text.lower()
+            if finding.parameter_id == "timeline" and "next month" in lower_q:
+                return "You mentioned launching next month. Do you have a specific launch date in mind?"
+            if lower_q not in base_question.lower():
+                return f'You mentioned "{quote_text}". {base_question}'
+        return base_question
     return f"Could you clarify the requirements for {finding.label}?"
 
 

@@ -359,3 +359,17 @@ def test_handles_missing_or_empty_optional_kb_fields_safely(monkeypatch) -> None
     assert "unknown_param" in ext
     assert "soon" in lbl
     assert "VALIDATED UNRESOLVED FINDINGS" in q_gen
+
+
+def test_extractor_prompt_requires_null_offsets_and_exact_verbatim_quotes() -> None:
+    prompt = build_extractor_prompt(
+        "Need a bakery website with Stripe checkout and a 6-week launch.",
+        parameter_ids=["website_type", "payment_gateway", "timeline"],
+        source="original_request",
+    )
+    assert 'Always set "quote_start": null and "quote_end": null' in prompt
+    assert '"quote_start": null, "quote_end": null' in prompt
+    assert "int|null" not in prompt
+    assert "EXACT verbatim substring" in prompt
+    assert "website_type, payment_gateway, timeline" in prompt
+    assert '"summary"' in prompt

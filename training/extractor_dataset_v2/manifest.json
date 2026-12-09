@@ -1,0 +1,88 @@
+{
+  "dataset_name": "BriefReady Stage 3 Extractor Dataset v2 (Improved)",
+  "version": "2.1.0",
+  "prompt_contract": "backend/app/prompts/stage_prompts.py:build_extractor_prompt",
+  "offset_strategy": "model emits quote_start=null and quote_end=null; deterministic backend resolver calculates offsets for unique exact matches",
+  "split_counts": {
+    "train": 86,
+    "validation": 22,
+    "test": 22
+  },
+  "statement_counts": {
+    "train": 331,
+    "validation": 80,
+    "test": 86
+  },
+  "empty_statement_counts": {
+    "train": 3,
+    "validation": 1,
+    "test": 1
+  },
+  "external_weakly_labelled_count": 35,
+  "human_reviewed_count": 0,
+  "provenance_breakdown": {
+    "synthetic": 130,
+    "external_weakly_labelled": 35
+  },
+  "parameter_distribution": {
+    "train": {
+      "budget": 23,
+      "content_responsibility": 16,
+      "design_direction": 18,
+      "features": 25,
+      "hosting_and_deployment": 23,
+      "integrations": 22,
+      "maintenance": 28,
+      "pages_and_scope": 18,
+      "payment_gateway": 27,
+      "project_objective": 20,
+      "responsive_requirements": 16,
+      "target_audience": 22,
+      "technology_constraints": 18,
+      "timeline": 17,
+      "user_authentication": 15,
+      "website_type": 23
+    },
+    "validation": {
+      "budget": 8,
+      "content_responsibility": 4,
+      "design_direction": 8,
+      "features": 6,
+      "hosting_and_deployment": 6,
+      "integrations": 7,
+      "maintenance": 5,
+      "pages_and_scope": 2,
+      "payment_gateway": 5,
+      "project_objective": 3,
+      "responsive_requirements": 5,
+      "target_audience": 3,
+      "technology_constraints": 2,
+      "timeline": 6,
+      "user_authentication": 4,
+      "website_type": 6
+    },
+    "test": {
+      "budget": 6,
+      "content_responsibility": 4,
+      "design_direction": 4,
+      "features": 8,
+      "hosting_and_deployment": 4,
+      "integrations": 4,
+      "maintenance": 3,
+      "pages_and_scope": 4,
+      "payment_gateway": 8,
+      "project_objective": 6,
+      "responsive_requirements": 7,
+      "target_audience": 5,
+      "technology_constraints": 5,
+      "timeline": 6,
+      "user_authentication": 4,
+      "website_type": 8
+    }
+  },
+  "limitations": [
+    "All train/validation/test rows are synthetic (programmatically_verified_synthetic) and are not human-reviewed ground truth.",
+    "external_weakly_labelled.jsonl preserves the 35 proposed_not_human_approved records separately and is NOT merged into train/validation/test.",
+    "human_reviewed.jsonl currently has 0 records until manual annotation review is performed."
+  ]
+}

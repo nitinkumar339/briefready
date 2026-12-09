@@ -486,3 +486,99 @@ def test_extractor_propagates_connection_model_and_timeout_without_retry(
     with pytest.raises(type(exc)):
         asyncio.run(extract_statements("Need a website.", specs, llm))
     assert llm.calls == 1
+
+
+def test_null_offsets_resolved_for_unique_quote_and_explicit_warnings_for_missing_vs_duplicate() -> None:
+    specs = select_parameters("Website", 0.9)
+
+    # 1. Unique exact quote with null offsets -> deterministic offset calculation
+    unique_text = "We need Stripe checkout for our bakery."
+    llm_unique = _StubExtractorLLM(
+        [
+            ExtractionOutput(
+                statements=[
+                    ExtractedStatement(
+                        parameter_id="payment_gateway",
+                        quote="Stripe checkout",
+                        quote_start=None,
+                        quote_end=None,
+                        summary="Customer checkout via Stripe.",
+                    )
+                ]
+            )
+        ]
+    )
+    stmts_u, warn_u = asyncio.run(extract_statements(unique_text, specs, llm_unique))
+    assert warn_u == []
+    assert len(stmts_u) == 1
+    assert stmts_u[0].quote == "Stripe checkout"
+    expected_s = unique_text.index("Stripe checkout")
+    expected_e = expected_s + len("Stripe checkout")
+    assert (stmts_u[0].quote_start, stmts_u[0].quote_end) == (expected_s, expected_e)
+    assert unique_text[stmts_u[0].quote_start:stmts_u[0].quote_end] == "Stripe checkout"
+
+    # 2. Missing quote -> explicit missing warning, never fabricated
+    llm_missing = _StubExtractorLLM(
+        [
+            ExtractionOutput(
+                statements=[
+                    ExtractedStatement(
+                        parameter_id="budget",
+                        quote="$10,000 fixed budget",
+                        quote_start=None,
+                        quote_end=None,
+                        summary="Budget.",
+                    )
+                ]
+            )
+        ]
+    )
+    stmts_m, warn_m = asyncio.run(extract_statements(unique_text, specs, llm_missing))
+    assert stmts_m == []
+    assert len(warn_m) == 1
+    assert "missing" in warn_m[0]
+
+    # 3. Duplicate quote with null offsets -> explicit duplicate warning, never guessed
+    dup_text = "Draft A: Stripe checkout. Draft B: Stripe checkout later."
+    llm_dup = _StubExtractorLLM(
+        [
+            ExtractionOutput(
+                statements=[
+                    ExtractedStatement(
+                        parameter_id="payment_gateway",
+                        quote="Stripe checkout",
+                        quote_start=None,
+                        quote_end=None,
+                        summary="Stripe checkout.",
+                    )
+                ]
+            )
+        ]
+    )
+    stmts_d, warn_d = asyncio.run(extract_statements(dup_text, specs, llm_dup))
+    assert stmts_d == []
+    assert len(warn_d) == 1
+    assert "duplicate" in warn_d[0]
+
+    # 4. Duplicate quote with valid disambiguating offset hints -> resolves to second mention
+    second_s = dup_text.rindex("Stripe checkout")
+    second_e = second_s + len("Stripe checkout")
+    llm_disambig = _StubExtractorLLM(
+        [
+            ExtractionOutput(
+                statements=[
+                    ExtractedStatement(
+                        parameter_id="payment_gateway",
+                        quote="Stripe checkout",
+                        quote_start=second_s,
+                        quote_end=second_e,
+                        summary="Second mention.",
+                    )
+                ]
+            )
+        ]
+    )
+    stmts_ok, warn_ok = asyncio.run(extract_statements(dup_text, specs, llm_disambig))
+    assert warn_ok == []
+    assert len(stmts_ok) == 1
+    assert (stmts_ok[0].quote_start, stmts_ok[0].quote_end) == (second_s, second_e)

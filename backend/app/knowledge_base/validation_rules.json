@@ -1,23 +1,53 @@
+
 {
   "version": "1.2.0",
   "conflict_pairs": [
     {
       "id": "static_vs_ecommerce_or_auth",
-      "description": "A purely static/brochure website conflicts with dynamic features like user accounts or online checkout.",
+      "description": "A static/brochure website preference alongside online checkout or user accounts represents a scope trade-off that needs clarification rather than a definite contradiction.",
+      "issue_type": "scope_tradeoff",
+      "generates_conflict": false,
       "parameter_a": "website_type",
-      "keywords_a": ["static site", "static website", "brochure site", "simple informational site", "no backend"],
+      "keywords_a": [
+        "static site",
+        "static website",
+        "brochure site",
+        "simple informational site",
+        "no backend"
+      ],
       "parameter_b": "features",
-      "keywords_b": ["user login", "user accounts", "sign up", "online payments", "checkout", "shopping cart", "admin dashboard"],
-      "reason": "The request asks for a static/informational website while also requesting dynamic features (such as user accounts or online checkout).",
+      "keywords_b": [
+        "user login",
+        "user accounts",
+        "sign up",
+        "online payments",
+        "checkout",
+        "shopping cart",
+        "admin dashboard"
+      ],
+      "reason": "You mentioned both a simple static site and interactive features like online payments or accounts. Supporting online orders or accounts usually requires a dynamic website rather than a static-only site, so we should confirm which direction you want.",
       "signal_note": "Keyword matches are candidate signals requiring contextual verification, not conclusive proof of contradiction."
     },
     {
       "id": "no_login_vs_auth_required",
       "description": "Explicitly stating no login/accounts conflicts with requiring user login, portals, or member-only areas.",
       "parameter_a": "user_authentication",
-      "keywords_a": ["no login", "without login", "no user accounts", "no authentication", "no sign up"],
+      "keywords_a": [
+        "no login",
+        "without login",
+        "no user accounts",
+        "no authentication",
+        "no sign up"
+      ],
       "parameter_b": "user_authentication",
-      "keywords_b": ["login", "user accounts", "member portal", "sign up", "user dashboard", "authentication"],
+      "keywords_b": [
+        "login",
+        "user accounts",
+        "member portal",
+        "sign up",
+        "user dashboard",
+        "authentication"
+      ],
       "reason": "The request both excludes user authentication and requires login or account-based features.",
       "signal_note": "Keyword matches are candidate signals requiring contextual verification, not conclusive proof of contradiction."
     },
@@ -25,9 +55,24 @@
       "id": "no_payments_vs_online_checkout",
       "description": "Stating no online payments conflicts with requiring a website customer payment gateway.",
       "parameter_a": "payment_gateway",
-      "keywords_a": ["no online payment", "no payments", "without payments", "no checkout", "free only", "cash only"],
+      "keywords_a": [
+        "no online payment",
+        "no payments",
+        "without payments",
+        "no checkout",
+        "free only",
+        "cash only"
+      ],
       "parameter_b": "payment_gateway",
-      "keywords_b": ["online payment", "online payments", "stripe", "paypal", "razorpay", "credit card checkout", "accept payments"],
+      "keywords_b": [
+        "online payment",
+        "online payments",
+        "stripe",
+        "paypal",
+        "razorpay",
+        "credit card checkout",
+        "accept payments"
+      ],
       "reason": "The request both excludes online customer payments and asks for online payment processing.",
       "signal_note": "Keyword matches are candidate signals requiring contextual verification, not conclusive proof of contradiction."
     },
@@ -37,9 +82,22 @@
       "issue_type": "feasibility_concern",
       "generates_conflict": false,
       "parameter_a": "budget",
-      "keywords_a": ["under $500", "under 500", "very tight budget", "minimal budget", "cheap", "free"],
+      "keywords_a": [
+        "under $500",
+        "under 500",
+        "very tight budget",
+        "minimal budget",
+        "cheap",
+        "free"
+      ],
       "parameter_b": "features",
-      "keywords_b": ["custom ai", "multi-vendor marketplace", "erp integration", "custom mobile app", "real-time video"],
+      "keywords_b": [
+        "custom ai",
+        "multi-vendor marketplace",
+        "erp integration",
+        "custom mobile app",
+        "real-time video"
+      ],
       "reason": "A budget/scope mismatch should trigger clarification or feasibility review rather than automatically generating a Conflict finding; it is a feasibility concern, not a logical contradiction."
     },
     {
@@ -48,9 +106,22 @@
       "issue_type": "feasibility_concern",
       "generates_conflict": false,
       "parameter_a": "timeline",
-      "keywords_a": ["this weekend", "in 2 days", "in 3 days", "by tomorrow", "asap", "within a week"],
+      "keywords_a": [
+        "this weekend",
+        "in 2 days",
+        "in 3 days",
+        "by tomorrow",
+        "asap",
+        "within a week"
+      ],
       "parameter_b": "features",
-      "keywords_b": ["multi-vendor", "custom crm", "full e-commerce", "custom booking engine", "erp integration"],
+      "keywords_b": [
+        "multi-vendor",
+        "custom crm",
+        "full e-commerce",
+        "custom booking engine",
+        "erp integration"
+      ],
       "reason": "A timeline/scope mismatch should trigger clarification or feasibility review rather than automatically generating a Conflict finding; it is a feasibility concern, not a logical contradiction."
     }
   ],

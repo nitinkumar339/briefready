@@ -10,7 +10,7 @@ from app.core.config import settings
 from app.pipeline.brief_generator import generate_brief
 from app.pipeline.classifier import classify_request
 from app.pipeline.extractor import extract_statements
-from app.pipeline.parameter_selector import select_parameters
+from app.pipeline.parameter_selector import ParameterSpec, select_parameters
 from app.pipeline.question_generator import generate_questions
 from app.pipeline.status_labeler import label_statuses
 from app.pipeline.validator import validate_findings
@@ -259,6 +259,39 @@ def _tag_source_evidence(
     return tagged
 
 
+def _build_client_answer_fallback_finding(
+    ans: ClientAnswer,
+    spec: ParameterSpec,
+) -> Finding:
+    """Create a conservative Unclear finding preserving exact verified client-answer evidence."""
+    cleaned = ans.text.strip()
+    start = ans.text.find(cleaned)
+    end = start + len(cleaned)
+    ev = Evidence(
+        source="client_answer",
+        source_id=ans.answer_id,
+        quote=cleaned,
+        quote_start=start,
+        quote_end=end,
+    )
+    return Finding(
+        parameter_id=ans.parameter_id,
+        label=spec.label,
+        status="Unclear",
+        evidence=[ev],
+        quote=cleaned,
+        quote_start=start,
+        quote_end=end,
+        reason=(
+            f"Client answer '{ans.answer_id}' was recorded for {spec.label} "
+            "and requires clarification or deterministic rule evaluation."
+        ),
+        priority=spec.default_priority,
+        applicability=spec.applicability,
+        vague_term=None,
+    )
+
+
 async def analyze_project_request(
     text: str,
     client_answers: list[ClientAnswer] | None = None,
@@ -419,14 +452,25 @@ async def analyze_project_request(
             )
             warnings.extend(ans_s4_warnings)
 
-            all_raw_findings.extend(
-                _tag_source_evidence(
-                    ans_findings,
-                    source_type="client_answer",
-                    source_id=ans.answer_id,
-                    source_text=ans.text,
-                )
+            tagged_ans_findings = _tag_source_evidence(
+                ans_findings,
+                source_type="client_answer",
+                source_id=ans.answer_id,
+                source_text=ans.text,
             )
+            has_verified_client_ev = any(
+                f.status in ("Confirmed", "Unclear")
+                and any(
+                    ev.source == "client_answer" and ev.source_id == ans.answer_id
+                    for ev in f.evidence
+                )
+                for f in tagged_ans_findings
+            )
+            if not has_verified_client_ev:
+                tagged_ans_findings.append(
+                    _build_client_answer_fallback_finding(ans, target_spec)
+                )
+            all_raw_findings.extend(tagged_ans_findings)
 
         # Stage 5 — Validator (Ordinary Python)
         validated_findings, stage5_warnings = validate_findings(

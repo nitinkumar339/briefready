@@ -4,24 +4,53 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
   type ReactNode,
 } from "react";
-import { analyzeProjectRequest } from "@/lib/api";
+import { ApiCancelledError, analyzeProjectRequest } from "@/lib/api";
 import {
-  MAX_CLIENT_ANSWERS,
-  MAX_CLIENT_ANSWER_CHARS,
-  MAX_TOTAL_CLIENT_ANSWER_CHARS,
-  type AnalysisResult,
-  type ClientAnswer,
-  type Finding,
-  type ProjectBrief,
+  buildClientAnswerSubmission,
+  getActiveClientAnswers,
+  retractClientAnswer,
+  retractEvidenceFromResult,
+  synchronizeWorkspaceResult,
+  type ManagedClientAnswer,
+} from "@/lib/workspaceSync";
+import type {
+  AnalysisResult,
+  ClientAnswer,
+  Finding,
+  ProjectBrief,
 } from "@/types/analysis";
 
 export const SAMPLE_REQUEST =
   "Hi! We need a modern e-commerce website for our local bakery with online payments and a daily pastry menu. Maybe let customers log in for loyalty points, but keep it a simple static site if possible. Looking to launch next month.";
+
+export const SAMPLE_PROJECT_PRESETS = [
+  {
+    id: "website-development",
+    title: "Website Development",
+    subtitle: "Marketing site with pages, timeline & open gaps",
+    prompt:
+      "We need a modern marketing website for our architecture studio. Pages: Home, Portfolio, About, and Contact with a project inquiry form. Target launch in 6 weeks.",
+  },
+  {
+    id: "ecommerce-store",
+    title: "E-commerce Store",
+    subtitle: "Online payments, loyalty & scope conflict",
+    prompt: SAMPLE_REQUEST,
+  },
+  {
+    id: "mobile-app",
+    title: "Mobile App",
+    subtitle: "Out-of-scope native app classification check",
+    prompt:
+      "We need a native iOS and Android mobile app for on-demand fitness coaching with live video sessions, push notifications, and Stripe subscriptions. Budget is $12,000.",
+  },
+] as const;
 
 interface WorkspaceSessionContextValue {
   text: string;
@@ -29,14 +58,21 @@ interface WorkspaceSessionContextValue {
   analyzedText: string;
   answersById: Record<string, string>;
   clientAnswers: Record<string, string>;
+  submittedAnswers: ClientAnswer[];
   setClientAnswer: (parameterId: string, value: string) => void;
+  retractSubmittedAnswer: (answerId: string) => void;
   result: AnalysisResult | null;
   isLoading: boolean;
   error: string | null;
-  loadSampleRequest: () => void;
+  loadSampleRequest: (sampleText?: string) => void;
   clearSession: () => void;
+  cancelAnalysis: () => void;
   runAnalysis: (includeAnswers: boolean) => Promise<void>;
-  updateFinding: (index: number, updated: Finding) => void;
+  updateFinding: (
+    index: number,
+    updated: Finding,
+    manualBriefValue?: string
+  ) => void;
   dismissFinding: (index: number) => void;
   updateBrief: (updatedBrief: ProjectBrief) => void;
 }
@@ -49,7 +85,7 @@ export function WorkspaceSessionProvider({ children }: { children: ReactNode }) 
   const [text, setText] = useState("");
   const [analyzedText, setAnalyzedText] = useState("");
   const [clientAnswers, setClientAnswers] = useState<Record<string, string>>({});
-  const [analyzedAnswers, setAnalyzedAnswers] = useState<ClientAnswer[]>([]);
+  const [managedAnswers, setManagedAnswers] = useState<ManagedClientAnswer[]>([]);
   const [result, setResult] = useState<AnalysisResult | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -57,30 +93,69 @@ export function WorkspaceSessionProvider({ children }: { children: ReactNode }) 
   const requestIdRef = useRef(0);
   const answerSeqRef = useRef(0);
   const isAnalyzingRef = useRef(false);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const manualBriefOverridesRef = useRef<Record<string, string>>({});
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
+    };
+  }, []);
 
   const setClientAnswer = useCallback((parameterId: string, value: string) => {
     setClientAnswers((prev) => ({ ...prev, [parameterId]: value }));
   }, []);
 
+  const retractSubmittedAnswer = useCallback((answerId: string) => {
+    setManagedAnswers((prev) => retractClientAnswer(prev, answerId));
+    setResult((prev) =>
+      prev
+        ? retractEvidenceFromResult(
+            prev,
+            answerId,
+            manualBriefOverridesRef.current
+          )
+        : prev
+    );
+  }, []);
+
+  const cancelAnalysis = useCallback(() => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    requestIdRef.current += 1;
+    isAnalyzingRef.current = false;
+    setIsLoading(false);
+    setError(null);
+  }, []);
+
   const clearSession = useCallback(() => {
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
     requestIdRef.current += 1;
     isAnalyzingRef.current = false;
     setText("");
     setAnalyzedText("");
     setClientAnswers({});
-    setAnalyzedAnswers([]);
+    setManagedAnswers([]);
+    manualBriefOverridesRef.current = {};
     setResult(null);
     setError(null);
     setIsLoading(false);
   }, []);
 
-  const loadSampleRequest = useCallback(() => {
+  const loadSampleRequest = useCallback((sampleText?: string) => {
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
     requestIdRef.current += 1;
     isAnalyzingRef.current = false;
-    setText(SAMPLE_REQUEST);
+    setText(typeof sampleText === "string" ? sampleText : SAMPLE_REQUEST);
     setAnalyzedText("");
     setClientAnswers({});
-    setAnalyzedAnswers([]);
+    setManagedAnswers([]);
+    manualBriefOverridesRef.current = {};
     setResult(null);
     setError(null);
     setIsLoading(false);
@@ -98,61 +173,32 @@ export function WorkspaceSessionProvider({ children }: { children: ReactNode }) 
         return;
       }
 
+      let nextManaged: ManagedClientAnswer[] = [];
       let nextAnswers: ClientAnswer[] = [];
+      let nextSeq = answerSeqRef.current;
+      let consumedDraftParams: string[] = [];
       let prevFindings: Finding[] = [];
 
       if (includeAnswers) {
-        const previousByParam = new Map<string, ClientAnswer>();
-        for (const prevAns of analyzedAnswers) {
-          previousByParam.set(prevAns.parameter_id, prevAns);
-        }
-
-        const mergedByParam = new Map<string, ClientAnswer>(previousByParam);
-        for (const [paramId, rawVal] of Object.entries(clientAnswers)) {
-          const trimmedVal = rawVal.trim();
-          if (!trimmedVal) {
-            mergedByParam.delete(paramId);
-            continue;
-          }
-          if (rawVal.length > MAX_CLIENT_ANSWER_CHARS) {
-            setError(
-              `Answer for "${paramId}" exceeds ${MAX_CLIENT_ANSWER_CHARS} characters.`
-            );
-            return;
-          }
-          const existing = previousByParam.get(paramId);
-          if (existing && existing.text === trimmedVal) {
-            mergedByParam.set(paramId, existing);
-          } else {
-            answerSeqRef.current += 1;
-            mergedByParam.set(paramId, {
-              answer_id: `ans_${paramId}_${answerSeqRef.current}`,
-              parameter_id: paramId,
-              text: trimmedVal,
-            });
-          }
-        }
-
-        nextAnswers = Array.from(mergedByParam.values());
-        if (nextAnswers.length > MAX_CLIENT_ANSWERS) {
-          setError(
-            `At most ${MAX_CLIENT_ANSWERS} client answers can be submitted.`
-          );
+        const submission = buildClientAnswerSubmission({
+          managedAnswers,
+          draftAnswers: clientAnswers,
+          nextSeq: answerSeqRef.current,
+        });
+        if (!submission.ok) {
+          setError(submission.error);
           return;
         }
-        const totalAnswerChars = nextAnswers.reduce(
-          (sum, ans) => sum + ans.text.length,
-          0
-        );
-        if (totalAnswerChars > MAX_TOTAL_CLIENT_ANSWER_CHARS) {
-          setError(
-            `Combined client answers exceed ${MAX_TOTAL_CLIENT_ANSWER_CHARS} characters.`
-          );
-          return;
-        }
-
+        nextManaged = submission.nextManagedAnswers;
+        nextAnswers = submission.payloadAnswers;
+        nextSeq = submission.nextSeq;
+        consumedDraftParams = submission.consumedDraftParams;
         prevFindings = result?.findings ?? [];
       }
+
+      abortControllerRef.current?.abort();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
 
       isAnalyzingRef.current = true;
       const requestId = ++requestIdRef.current;
@@ -160,58 +206,115 @@ export function WorkspaceSessionProvider({ children }: { children: ReactNode }) 
       setIsLoading(true);
       setError(null);
       try {
-        const data = await analyzeProjectRequest({
-          text: trimmedRequest,
-          client_answers: nextAnswers,
-          previous_findings: prevFindings,
-        });
+        const data = await analyzeProjectRequest(
+          {
+            text: trimmedRequest,
+            client_answers: nextAnswers,
+            previous_findings: prevFindings,
+          },
+          { signal: controller.signal }
+        );
         if (requestId !== requestIdRef.current) {
           return;
         }
+        answerSeqRef.current = nextSeq;
+        manualBriefOverridesRef.current = {};
         setAnalyzedText(trimmedRequest);
-        setAnalyzedAnswers(nextAnswers);
+        setManagedAnswers(includeAnswers ? nextManaged : []);
+        if (includeAnswers && consumedDraftParams.length > 0) {
+          setClientAnswers((prev) => {
+            const nextDrafts = { ...prev };
+            for (const paramId of consumedDraftParams) {
+              delete nextDrafts[paramId];
+            }
+            return nextDrafts;
+          });
+        } else if (!includeAnswers) {
+          setClientAnswers({});
+        }
         setResult(data);
       } catch (err) {
-        if (requestId !== requestIdRef.current) {
+        if (requestId !== requestIdRef.current || err instanceof ApiCancelledError) {
           return;
         }
         setError(
           err instanceof Error ? err.message : "Failed to analyze project request."
         );
       } finally {
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null;
+        }
         if (requestId === requestIdRef.current) {
           isAnalyzingRef.current = false;
           setIsLoading(false);
         }
       }
     },
-    [text, clientAnswers, analyzedAnswers, result]
+    [text, clientAnswers, managedAnswers, result]
+  );
+
+  const submittedAnswers = useMemo<ClientAnswer[]>(
+    () => getActiveClientAnswers(managedAnswers),
+    [managedAnswers]
   );
 
   const answersById = useMemo<Record<string, string>>(() => {
     const map: Record<string, string> = {};
-    for (const ans of analyzedAnswers) {
+    for (const ans of managedAnswers) {
       map[ans.answer_id] = ans.text;
     }
     return map;
-  }, [analyzedAnswers]);
+  }, [managedAnswers]);
 
-  const updateFinding = useCallback((index: number, updated: Finding) => {
-    setResult((prev) => {
-      if (!prev) return prev;
-      const next = [...prev.findings];
-      next[index] = updated;
-      return { ...prev, findings: next };
-    });
-  }, []);
+  const updateFinding = useCallback(
+    (index: number, updated: Finding, manualBriefValue?: string) => {
+      setResult((prev) => {
+        if (!prev || index < 0 || index >= prev.findings.length) return prev;
+        const previousFinding = prev.findings[index];
+        const nextFindings = [...prev.findings];
+        nextFindings[index] = updated;
+        const affectedParams = Array.from(
+          new Set([previousFinding.parameter_id, updated.parameter_id])
+        );
+        if (updated.status === "Confirmed") {
+          const trimmedManual = manualBriefValue?.trim();
+          if (trimmedManual) {
+            manualBriefOverridesRef.current = {
+              ...manualBriefOverridesRef.current,
+              [updated.parameter_id]: trimmedManual,
+            };
+          }
+        } else {
+          const nextOverrides = { ...manualBriefOverridesRef.current };
+          delete nextOverrides[previousFinding.parameter_id];
+          delete nextOverrides[updated.parameter_id];
+          manualBriefOverridesRef.current = nextOverrides;
+        }
+        return synchronizeWorkspaceResult(
+          prev,
+          nextFindings,
+          affectedParams,
+          manualBriefOverridesRef.current
+        );
+      });
+    },
+    []
+  );
 
   const dismissFinding = useCallback((index: number) => {
     setResult((prev) => {
-      if (!prev) return prev;
-      return {
-        ...prev,
-        findings: prev.findings.filter((_, idx) => idx !== index),
-      };
+      if (!prev || index < 0 || index >= prev.findings.length) return prev;
+      const dismissedFinding = prev.findings[index];
+      const nextFindings = prev.findings.filter((_, idx) => idx !== index);
+      const nextOverrides = { ...manualBriefOverridesRef.current };
+      delete nextOverrides[dismissedFinding.parameter_id];
+      manualBriefOverridesRef.current = nextOverrides;
+      return synchronizeWorkspaceResult(
+        prev,
+        nextFindings,
+        [dismissedFinding.parameter_id],
+        manualBriefOverridesRef.current
+      );
     });
   }, []);
 
@@ -229,12 +332,15 @@ export function WorkspaceSessionProvider({ children }: { children: ReactNode }) 
       analyzedText,
       answersById,
       clientAnswers,
+      submittedAnswers,
       setClientAnswer,
+      retractSubmittedAnswer,
       result,
       isLoading,
       error,
       loadSampleRequest,
       clearSession,
+      cancelAnalysis,
       runAnalysis,
       updateFinding,
       dismissFinding,
@@ -245,12 +351,15 @@ export function WorkspaceSessionProvider({ children }: { children: ReactNode }) 
       analyzedText,
       answersById,
       clientAnswers,
+      submittedAnswers,
       setClientAnswer,
+      retractSubmittedAnswer,
       result,
       isLoading,
       error,
       loadSampleRequest,
       clearSession,
+      cancelAnalysis,
       runAnalysis,
       updateFinding,
       dismissFinding,
