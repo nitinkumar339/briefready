@@ -586,6 +586,89 @@ def _build_resolution(
     return ResolutionMetadata(state=new_state, history=history)  # type: ignore[arg-type]
 
 
+_CLAUSE_BOUNDARY_RE = re.compile(r"[.!?;,]")
+_PRE_NEGATION_RE = re.compile(
+    r"\b(?:no|not|without|never|exclude|excluded|excluding|omit|omitted|skip|drop|avoid|reject|don't|do\s+not|doesn't|does\s+not|didn't|did\s+not|won't|will\s+not|shouldn't|should\s+not|can't|cannot)\b",
+    re.IGNORECASE,
+)
+_POST_NEGATION_RE = re.compile(
+    r"^\s*(?:is|are|was|were)?\s*(?:not\s+(?:needed|required|wanted|included|supported)|excluded|omitted|optional)\b",
+    re.IGNORECASE,
+)
+
+
+def _find_affirmative_keyword_span(
+    keywords: list[str],
+    source_text: str,
+    exclude_span: tuple[int, int] | None = None,
+) -> tuple[str, int, int] | None:
+    """Find the first non-negated keyword span in `source_text`, skipping overlaps."""
+    lower_text = source_text.lower()
+    for kw in keywords:
+        kw_clean = kw.strip().lower()
+        if not kw_clean:
+            continue
+        inherently_negative = kw_clean.startswith(("no ", "without "))
+        for match in re.finditer(rf"\b{re.escape(kw_clean)}\b", lower_text):
+            start, end = match.span()
+            if exclude_span is not None:
+                ex_start, ex_end = exclude_span
+                if not (end <= ex_start or start >= ex_end):
+                    continue
+            if not inherently_negative:
+                prefix_parts = _CLAUSE_BOUNDARY_RE.split(lower_text[:start])
+                clause_prefix = prefix_parts[-1] if prefix_parts else ""
+                suffix_parts = _CLAUSE_BOUNDARY_RE.split(lower_text[end:], maxsplit=1)
+                clause_suffix = suffix_parts[0] if suffix_parts else ""
+                if _PRE_NEGATION_RE.search(clause_prefix) or _POST_NEGATION_RE.search(clause_suffix):
+                    continue
+            return source_text[start:end], start, end
+    return None
+
+
+def _answer_selects_conflict_side(
+    ans_text: str,
+    keywords_a: list[str],
+    keywords_b: list[str],
+) -> str:
+    """Classify whether `ans_text` selects side 'a', 'b', 'both', or 'neither'."""
+    span_a = _find_affirmative_keyword_span(keywords_a, ans_text)
+    span_b = _find_affirmative_keyword_span(
+        keywords_b,
+        ans_text,
+        exclude_span=(span_a[1], span_a[2]) if span_a is not None else None,
+    )
+    if span_a is not None and span_b is not None:
+        return "both"
+    if span_a is not None:
+        return "a"
+    if span_b is not None:
+        return "b"
+    return "neither"
+
+
+def _unclear_client_answer_selects_side(
+    keywords_a: list[str],
+    keywords_b: list[str],
+    finding: Finding,
+    answer_by_id: dict[str, ClientAnswer],
+) -> bool:
+    """Return True if an Unclear finding's client_answer clearly picks one conflict side."""
+    sides: set[str] = set()
+    for ev in finding.evidence:
+        if ev.source == "client_answer" and ev.source_id in answer_by_id:
+            side = _answer_selects_conflict_side(
+                answer_by_id[ev.source_id].text,
+                keywords_a,
+                keywords_b,
+            )
+            if side == "both":
+                return False
+            if side in ("a", "b"):
+                sides.add(side)
+    return len(sides) == 1
+
+
 def _has_contradictory_client_answers(
     keywords_a: list[str],
     keywords_b: list[str],
@@ -594,6 +677,13 @@ def _has_contradictory_client_answers(
     param_b: str,
 ) -> bool:
     """Return True if client answers for the rule contain both sides of a contradiction."""
+    relevant_answers = [
+        ans for ans in client_answers if ans.parameter_id in {param_a, param_b}
+    ]
+    for ans in relevant_answers:
+        if _answer_selects_conflict_side(ans.text, keywords_a, keywords_b) == "both":
+            return True
+
     sources_a: list[tuple[str, str, str]] = [
         ("client_answer", ans.answer_id, ans.text)
         for ans in client_answers
@@ -606,18 +696,16 @@ def _has_contradictory_client_answers(
     ]
     if not sources_a or not sources_b:
         return False
-    ev_a = _find_keyword_evidence(keywords_a, sources_a)
-    if ev_a is None:
-        return False
-    ev_b = _find_keyword_evidence(keywords_b, sources_b, exclude=ev_a)
-    if ev_b is None:
-        return False
-    return not (
-        ev_a.source == ev_b.source
-        and ev_a.source_id == ev_b.source_id
-        and ev_a.quote_start == ev_b.quote_start
-        and ev_a.quote_end == ev_b.quote_end
-    )
+    for _, src_id_a, text_a in sources_a:
+        span_a = _find_affirmative_keyword_span(keywords_a, text_a)
+        if span_a is None:
+            continue
+        for _, src_id_b, text_b in sources_b:
+            ex_span = (span_a[1], span_a[2]) if src_id_a == src_id_b else None
+            span_b = _find_affirmative_keyword_span(keywords_b, text_b, exclude_span=ex_span)
+            if span_b is not None:
+                return True
+    return False
 
 
 def _client_answer_matches_keywords(
@@ -742,7 +830,7 @@ def _detect_conflicts(
         prev = _match_previous_conflict(conflict_id, param_id, param_b, prev_conflicts)
         final_id = prev.finding_id if (prev and prev.finding_id) else conflict_id
 
-        # Check whether a verified Confirmed client_answer resolves this contradiction
+        # Check whether a verified client_answer resolves this contradiction
         contradicted_in_answers = _has_contradictory_client_answers(
             keywords_a, keywords_b, client_answers, param_id, param_b
         )
@@ -758,6 +846,19 @@ def _detect_conflicts(
                 ),
                 None,
             )
+            if resolving_idx is None:
+                resolving_idx = next(
+                    (
+                        i
+                        for i, f in enumerate(findings_list)
+                        if f.parameter_id in {param_id, param_b}
+                        and f.status == "Unclear"
+                        and _unclear_client_answer_selects_side(
+                            keywords_a, keywords_b, f, answer_by_id
+                        )
+                    ),
+                    None,
+                )
 
         if resolving_idx is not None:
             resolving = findings_list[resolving_idx]
@@ -777,7 +878,7 @@ def _detect_conflicts(
                 )
                 conflict_resolution = _build_resolution(
                     prev=prev,
-                    new_status="Confirmed",
+                    new_status=resolving.status,
                     evidence=combined_ev,
                     reason=resolving.reason,
                 )
@@ -796,7 +897,7 @@ def _detect_conflicts(
                     else:
                         combined_history = existing_history
                     final_resolution: ResolutionMetadata | None = ResolutionMetadata(
-                        state="resolved",
+                        state=conflict_resolution.state,
                         history=combined_history,
                     )
                 else:
@@ -841,6 +942,40 @@ def _detect_conflicts(
         )
 
     return conflicts
+
+
+def _sanitize_client_reason(reason: str, param_map: dict[str, ParameterSpec]) -> str:
+    """Remove internal parameter IDs and developer meta-phrasing from client-facing reasons."""
+    cleaned = reason.strip()
+    if not cleaned:
+        return cleaned
+
+    # Remove boilerplate LLM meta-commentary such as ", which aligns with the 'payment_gateway' parameter."
+    cleaned = re.sub(
+        r",?\s*which\s+(?:aligns|corresponds|maps)\s+with\s+(?:the\s+)?['\"`]?[a-z][a-z0-9_]*['\"`]?\s+parameter\b",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(
+        r"\bthe\s+statement\s+(?:clearly\s+|explicitly\s+)?(?:indicates|shows|mentions|states)\s+(?:that\s+)?",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+
+    # Replace any remaining internal snake_case parameter IDs with their human-readable label
+    for pid, spec in param_map.items():
+        if "_" not in pid:
+            continue
+        pattern = re.compile(rf"['\"`]?{re.escape(pid)}['\"`]?")
+        if pattern.search(cleaned):
+            cleaned = pattern.sub(spec.label, cleaned)
+
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
+    if cleaned and cleaned[0].islower():
+        cleaned = cleaned[0].upper() + cleaned[1:]
+    return cleaned
 
 
 def validate_findings(
@@ -1171,4 +1306,9 @@ def validate_findings(
     )
     merged_findings.extend(conflicts)
 
-    return merged_findings, out_warnings
+    sanitized_findings = [
+        f.model_copy(update={"reason": _sanitize_client_reason(f.reason, param_map)})
+        for f in merged_findings
+    ]
+
+    return sanitized_findings, out_warnings

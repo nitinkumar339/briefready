@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     llm_think: bool = False
     llm_max_retries: int = 2
     llm_retry_backoff_seconds: float = 1.0
+    allow_local_llm_in_production: bool = False
     question_llm_phrasing_enabled: bool = False
     max_input_chars: int = 5000
     max_client_answers: int = 20
@@ -85,7 +86,10 @@ class Settings(BaseSettings):
             parsed_llm = urlparse(self.llm_base_url.strip())
             if parsed_llm.scheme not in ("http", "https") or not parsed_llm.netloc:
                 raise ValueError("LLM_BASE_URL must be a valid http/https URL in production.")
-            if (parsed_llm.hostname or "").lower() in _LOCALHOST_HOSTS:
+            if (
+                not self.allow_local_llm_in_production
+                and (parsed_llm.hostname or "").lower() in _LOCALHOST_HOSTS
+            ):
                 raise ValueError(
                     "Production LLM_BASE_URL must not point to a localhost development address."
                 )

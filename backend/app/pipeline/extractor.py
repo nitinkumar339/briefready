@@ -56,27 +56,26 @@ def _find_all_occurrences(
     return spans
 
 
-def _ground_statement_quote(
+def _resolve_statement_quote_with_reason(
     text: str,
     raw_quote: str,
     hint_start: int | None,
     hint_end: int | None,
-) -> tuple[str, int, int] | None:
-    """Ground an extracted quote against `text` and return `(verbatim_slice, start, end)`.
+) -> tuple[tuple[str, int, int] | None, str | None]:
+    """Deterministically ground `raw_quote` against `text`, returning `(match, error_reason)`.
 
     - Preserves exact original text from `text`.
-    - Recovers offsets deterministically when the quote occurs uniquely in `text`.
-    - For repeated phrases, disambiguates only when a reliable offset hint matches
-      or sits uniquely close to one occurrence; rejects ambiguous matches without
-      reliable hints rather than guessing.
+    - Computes offsets deterministically when the quote occurs uniquely in `text`.
+    - Rejects missing quotes (`quote_not_found`) and duplicate quotes without reliable
+      offset hints (`ambiguous_duplicate_quote`) rather than guessing.
     """
     if not raw_quote or not raw_quote.strip():
-        return None
+        return None, "missing"
 
     exact_candidate = raw_quote.strip()
     stripped_candidate = exact_candidate.strip("\"'")
     if not stripped_candidate:
-        return None
+        return None, "missing"
 
     spans = _find_all_occurrences(exact_candidate, text, case_sensitive=True)
     matched_len = len(exact_candidate)
@@ -94,23 +93,23 @@ def _ground_statement_quote(
         matched_len = len(stripped_candidate)
 
     if not spans:
-        return None
+        return None, "missing"
 
     if len(spans) == 1:
         start, end = spans[0]
-        return text[start:end], start, end
+        return (text[start:end], start, end), None
 
     # Repeated phrase: require an exact or uniquely tight reliable offset hint
     if hint_start is None or hint_start < 0 or hint_start >= len(text):
-        return None
+        return None, "duplicate"
 
     if hint_end is not None:
         if hint_end <= hint_start or hint_end > len(text) + _OFFSET_HINT_TOLERANCE:
-            return None
+            return None, "duplicate"
         if abs((hint_end - hint_start) - matched_len) > _OFFSET_HINT_TOLERANCE:
-            return None
+            return None, "duplicate"
         if (hint_start, hint_end) in spans:
-            return text[hint_start:hint_end], hint_start, hint_end
+            return (text[hint_start:hint_end], hint_start, hint_end), None
 
     close_spans = [
         (start, end)
@@ -120,9 +119,22 @@ def _ground_statement_quote(
     ]
     if len(close_spans) == 1:
         start, end = close_spans[0]
-        return text[start:end], start, end
+        return (text[start:end], start, end), None
 
-    return None
+    return None, "duplicate"
+
+
+def _ground_statement_quote(
+    text: str,
+    raw_quote: str,
+    hint_start: int | None,
+    hint_end: int | None,
+) -> tuple[str, int, int] | None:
+    """Ground an extracted quote against `text` and return `(verbatim_slice, start, end)`."""
+    grounded, _ = _resolve_statement_quote_with_reason(
+        text, raw_quote, hint_start, hint_end
+    )
+    return grounded
 
 
 async def extract_statements(
@@ -163,7 +175,7 @@ async def extract_statements(
                         rejected_param_warned = True
                     continue
 
-                grounded = _ground_statement_quote(
+                grounded, err_kind = _resolve_statement_quote_with_reason(
                     text,
                     stmt.quote,
                     stmt.quote_start,
@@ -171,8 +183,9 @@ async def extract_statements(
                 )
                 if grounded is None:
                     if not rejected_quote_warned:
+                        reason_tag = "duplicate" if err_kind == "duplicate" else "missing"
                         warnings.append(
-                            f"Dropped ungrounded or ambiguous extracted quote for '{stmt.parameter_id}'."
+                            f"Dropped ungrounded or ambiguous ({reason_tag}) extracted quote for '{stmt.parameter_id}'."
                         )
                         rejected_quote_warned = True
                     continue

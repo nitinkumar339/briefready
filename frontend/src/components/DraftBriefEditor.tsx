@@ -2,6 +2,11 @@
 
 import { useEffect, useRef, useState } from "react";
 import { exportBrief } from "@/lib/api";
+import {
+  formatListItemsForEditing,
+  parseLineList,
+} from "@/lib/briefListUtils";
+import { PRIORITY_LABELS, getParameterTitle } from "@/lib/plainLanguage";
 import { TO_BE_CONFIRMED, type ProjectBrief, type Question } from "@/types/analysis";
 
 interface DraftBriefEditorProps {
@@ -40,36 +45,113 @@ interface FeedbackState {
   message: string;
 }
 
-const STRING_FIELDS: { key: StringFieldKey; label: string }[] = [
-  { key: "project_type", label: "Project Type" },
-  { key: "project_objective", label: "Project Objective" },
-  { key: "target_audience", label: "Target Audience" },
-  { key: "website_type", label: "Website Type" },
-  { key: "user_authentication", label: "User Authentication" },
-  { key: "payment_gateway", label: "Payment Gateway" },
-  { key: "design_direction", label: "Design Direction" },
-  { key: "responsive_requirements", label: "Responsive Requirements" },
-  { key: "content_responsibility", label: "Content Responsibility" },
-  { key: "technology_constraints", label: "Technology Constraints" },
-  { key: "hosting_and_deployment", label: "Hosting and Deployment" },
-  { key: "timeline", label: "Timeline" },
-  { key: "budget", label: "Budget" },
-  { key: "maintenance", label: "Maintenance" },
-];
-
-const LIST_FIELDS: { key: ListFieldKey; label: string }[] = [
-  { key: "pages_and_scope", label: "Pages and Scope (comma-separated)" },
-  { key: "features", label: "Features (comma-separated)" },
-  { key: "integrations", label: "Integrations (comma-separated)" },
-];
-
-function parseCommaList(raw: string): string[] {
-  const items = raw
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-  return items.length > 0 ? items : [TO_BE_CONFIRMED];
+interface BriefFieldConfig {
+  key: AnyFieldKey;
+  label: string;
+  kind: "string" | "list";
 }
+
+interface BriefSectionConfig {
+  id: string;
+  title: string;
+  fields: BriefFieldConfig[];
+}
+
+const BRIEF_SECTIONS: BriefSectionConfig[] = [
+  {
+    id: "overview",
+    title: "Project Overview",
+    fields: [
+      { key: "project_type", label: "Project Type", kind: "string" },
+      { key: "website_type", label: "Website Type", kind: "string" },
+    ],
+  },
+  {
+    id: "objectives",
+    title: "Objectives",
+    fields: [
+      { key: "project_objective", label: "Primary Project Goal", kind: "string" },
+    ],
+  },
+  {
+    id: "audience",
+    title: "Target Audience",
+    fields: [
+      { key: "target_audience", label: "Who This Is Built For", kind: "string" },
+    ],
+  },
+  {
+    id: "features",
+    title: "Features and Requirements",
+    fields: [
+      {
+        key: "features",
+        label: "Core Features (one per line)",
+        kind: "list",
+      },
+      { key: "user_authentication", label: "User Accounts & Login", kind: "string" },
+      { key: "payment_gateway", label: "Online Payments", kind: "string" },
+      {
+        key: "integrations",
+        label: "Third-Party Integrations (one per line)",
+        kind: "list",
+      },
+    ],
+  },
+  {
+    id: "scope",
+    title: "Pages and Scope",
+    fields: [
+      {
+        key: "pages_and_scope",
+        label: "Pages & Screens (one per line)",
+        kind: "list",
+      },
+      {
+        key: "content_responsibility",
+        label: "Content & Copy Responsibility",
+        kind: "string",
+      },
+    ],
+  },
+  {
+    id: "design",
+    title: "Design Expectations",
+    fields: [
+      { key: "design_direction", label: "Visual Direction", kind: "string" },
+      {
+        key: "responsive_requirements",
+        label: "Device & Mobile Support",
+        kind: "string",
+      },
+    ],
+  },
+  {
+    id: "technical",
+    title: "Technical Requirements",
+    fields: [
+      {
+        key: "technology_constraints",
+        label: "Technology Preferences",
+        kind: "string",
+      },
+      {
+        key: "hosting_and_deployment",
+        label: "Hosting & Launch Setup",
+        kind: "string",
+      },
+      { key: "maintenance", label: "Ongoing Maintenance", kind: "string" },
+    ],
+  },
+  {
+    id: "budget-timeline",
+    title: "Budget and Timeline",
+    fields: [
+      { key: "budget", label: "Estimated Budget", kind: "string" },
+      { key: "timeline", label: "Target Timeline", kind: "string" },
+    ],
+  },
+];
 
 export function DraftBriefEditor({
   brief,
@@ -106,7 +188,6 @@ export function DraftBriefEditor({
     }, delayMs);
   };
 
-  // Discard stale input buffers automatically whenever a fresh `brief` arrives externally
   const activeValues =
     draftState && draftState.ownerBrief === brief ? draftState.values : {};
 
@@ -114,14 +195,16 @@ export function DraftBriefEditor({
     if (key in activeValues && activeValues[key] !== undefined) {
       return activeValues[key] as string;
     }
-    return String(brief[key] ?? TO_BE_CONFIRMED);
+    const raw = String(brief[key] ?? TO_BE_CONFIRMED);
+    return raw === TO_BE_CONFIRMED ? "" : raw;
   };
 
   const getListDisplayValue = (key: ListFieldKey): string => {
     if (key in activeValues && activeValues[key] !== undefined) {
       return activeValues[key] as string;
     }
-    return brief[key].join(", ");
+    const serialized = formatListItemsForEditing(brief[key]);
+    return serialized === TO_BE_CONFIRMED ? "" : serialized;
   };
 
   const handleStringChange = (key: StringFieldKey, rawValue: string) => {
@@ -151,7 +234,7 @@ export function DraftBriefEditor({
   };
 
   const handleListChange = (key: ListFieldKey, rawValue: string) => {
-    const parsedItems = parseCommaList(rawValue);
+    const parsedItems = parseLineList(rawValue);
     const nextBrief: ProjectBrief = { ...brief, [key]: parsedItems };
     setDraftState({
       ownerBrief: nextBrief,
@@ -163,14 +246,14 @@ export function DraftBriefEditor({
   const handleListBlur = (key: ListFieldKey) => {
     if (!(key in activeValues)) return;
     const rawValue = activeValues[key] ?? "";
-    const parsedItems = parseCommaList(rawValue);
+    const parsedItems = parseLineList(rawValue);
     const nextValues = { ...activeValues };
     delete nextValues[key];
 
-    const currentJoined = brief[key].join(", ");
-    const nextJoined = parsedItems.join(", ");
+    const currentSerialized = formatListItemsForEditing(brief[key]);
+    const nextSerialized = formatListItemsForEditing(parsedItems);
 
-    if (currentJoined !== nextJoined) {
+    if (currentSerialized !== nextSerialized) {
       const nextBrief: ProjectBrief = { ...brief, [key]: parsedItems };
       setDraftState({ ownerBrief: nextBrief, values: nextValues });
       onChange(nextBrief);
@@ -278,28 +361,26 @@ export function DraftBriefEditor({
       <div className="flex flex-wrap items-start justify-between gap-5 border-b border-white/[0.08] pb-6">
         <div className="min-w-0">
           <span className="font-mono text-[11px] uppercase tracking-[0.18em] text-[#FF6A1A]">
-            Structured Output
+            Project Brief Document
           </span>
           <div className="mt-1.5 flex flex-wrap items-center gap-3">
             <h2
               id="draft-brief-heading"
               className="font-serif text-3xl leading-tight tracking-[-0.01em] text-[#FFFFFF]"
             >
-              Editable Draft Project Brief
+              Final Project Brief
             </h2>
             <span className="rounded-full border border-amber-400/30 bg-amber-500/12 px-3 py-0.5 font-mono text-[11px] font-medium text-amber-300">
               {brief.draft_notice || "Draft, not agreed"}
             </span>
           </div>
           <p className="mt-2 text-xs leading-relaxed text-[#B9B3B0]">
-            Fields marked in amber remain{" "}
-            <span className="text-amber-200">{TO_BE_CONFIRMED}</span> until
-            verified or updated directly below.
+            Only confirmed details and your direct edits appear here. Click any
+            field below to update it directly.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          {/* Format selector */}
           <div
             role="group"
             aria-label="Export format"
@@ -358,7 +439,6 @@ export function DraftBriefEditor({
         </div>
       </div>
 
-      {/* Live export / clipboard status feedback */}
       <div role="status" aria-live="polite" className="min-h-[20px] pt-3">
         {feedback && (
           <p
@@ -373,85 +453,125 @@ export function DraftBriefEditor({
         )}
       </div>
 
-      <div className="mt-4 grid grid-cols-1 gap-x-10 gap-y-6 md:grid-cols-2">
-        {STRING_FIELDS.map(({ key, label }) => {
-          const inputId = `draft-brief-${key}`;
-          const val = getStringDisplayValue(key);
-          const isUnresolved =
-            (brief[key] ?? TO_BE_CONFIRMED) === TO_BE_CONFIRMED &&
-            val.trim() === TO_BE_CONFIRMED;
+      <div className="mt-4 space-y-8">
+        {BRIEF_SECTIONS.map((section) => (
+          <div
+            key={section.id}
+            className="border-b border-white/[0.08] pb-7 last:border-b-0"
+          >
+            <h3 className="font-serif text-xl text-[#FFFFFF]">
+              {section.title}
+            </h3>
 
-          return (
-            <div key={key} className="min-w-0">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <label
-                  htmlFor={inputId}
-                  className="block font-mono text-[11px] uppercase tracking-[0.12em] text-[#B9B3B0] wrap-anywhere"
-                >
-                  {label}
-                </label>
-                {isUnresolved && (
-                  <span className="font-mono text-[10px] text-amber-300/80">
-                    Unresolved
-                  </span>
-                )}
-              </div>
-              <input
-                id={inputId}
-                type="text"
-                value={val}
-                onChange={(e) => handleStringChange(key, e.target.value)}
-                onBlur={() => handleStringBlur(key)}
-                placeholder={TO_BE_CONFIRMED}
-                className={`mt-1.5 w-full rounded-xs border-0 border-b bg-transparent py-2 text-sm outline-none transition-colors placeholder:text-[#78726E] focus:border-[#E5531B] focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FF6A1A] ${
-                  isUnresolved
-                    ? "border-amber-400/40 text-amber-200/90"
-                    : "border-white/[0.14] text-[#FFFFFF]"
-                }`}
-              />
+            <div className="mt-4 grid grid-cols-1 gap-x-10 gap-y-6 md:grid-cols-2">
+              {section.fields.map((field) => {
+                const inputId = `draft-brief-${field.key}`;
+                if (field.kind === "string") {
+                  const sKey = field.key as StringFieldKey;
+                  const val = getStringDisplayValue(sKey);
+                  const isUnresolved =
+                    (brief[sKey] ?? TO_BE_CONFIRMED) === TO_BE_CONFIRMED &&
+                    !val.trim();
+
+                  return (
+                    <div key={field.key} className="min-w-0">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label
+                          htmlFor={inputId}
+                          className="block font-mono text-[11px] uppercase tracking-[0.12em] text-[#B9B3B0] wrap-anywhere"
+                        >
+                          {field.label}
+                        </label>
+                        {isUnresolved && (
+                          <span className="font-mono text-[10px] text-amber-300/80">
+                            Not provided yet
+                          </span>
+                        )}
+                      </div>
+                      <input
+                        id={inputId}
+                        type="text"
+                        value={val}
+                        onChange={(e) => handleStringChange(sKey, e.target.value)}
+                        onBlur={() => handleStringBlur(sKey)}
+                        placeholder="Not provided yet"
+                        className={`mt-1.5 w-full rounded-xs border-0 border-b bg-transparent py-2 text-sm text-[#FFFFFF] outline-none transition-colors placeholder:italic placeholder:text-amber-200/55 focus:border-[#E5531B] ${
+                          isUnresolved
+                            ? "border-amber-400/40"
+                            : "border-white/[0.14]"
+                        }`}
+                      />
+                    </div>
+                  );
+                }
+
+                const lKey = field.key as ListFieldKey;
+                const val = getListDisplayValue(lKey);
+                const isUnresolved =
+                  brief[lKey].length === 1 &&
+                  brief[lKey][0] === TO_BE_CONFIRMED &&
+                  !val.trim();
+
+                return (
+                  <div key={field.key} className="min-w-0 md:col-span-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label
+                        htmlFor={inputId}
+                        className="block font-mono text-[11px] uppercase tracking-[0.12em] text-[#B9B3B0] wrap-anywhere"
+                      >
+                        {field.label}
+                      </label>
+                      {isUnresolved && (
+                        <span className="font-mono text-[10px] text-amber-300/80">
+                          Not provided yet
+                        </span>
+                      )}
+                    </div>
+                    <textarea
+                      id={inputId}
+                      rows={Math.max(2, Math.min(6, val.split(/\r?\n/).length || 2))}
+                      value={val}
+                      onChange={(e) => handleListChange(lKey, e.target.value)}
+                      onBlur={() => handleListBlur(lKey)}
+                      placeholder="Not provided yet — add one item per line"
+                      className={`mt-1.5 w-full resize-y rounded-xs border-0 border-b bg-transparent py-2 text-sm leading-relaxed text-[#FFFFFF] outline-none transition-colors placeholder:italic placeholder:text-amber-200/55 focus:border-[#E5531B] ${
+                        isUnresolved
+                          ? "border-amber-400/40"
+                          : "border-white/[0.14]"
+                      }`}
+                    />
+                  </div>
+                );
+              })}
             </div>
-          );
-        })}
+          </div>
+        ))}
 
-        {LIST_FIELDS.map(({ key, label }) => {
-          const inputId = `draft-brief-${key}`;
-          const val = getListDisplayValue(key);
-          const isUnresolved =
-            brief[key].length === 1 &&
-            brief[key][0] === TO_BE_CONFIRMED &&
-            val.trim() === TO_BE_CONFIRMED;
-
-          return (
-            <div key={key} className="min-w-0 md:col-span-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <label
-                  htmlFor={inputId}
-                  className="block font-mono text-[11px] uppercase tracking-[0.12em] text-[#B9B3B0] wrap-anywhere"
+        <div>
+          <h3 className="font-serif text-xl text-[#FFFFFF]">Open Questions</h3>
+          {questions.length === 0 ? (
+            <p className="mt-2 text-xs text-[#B9B3B0]/75">
+              No open questions remaining.
+            </p>
+          ) : (
+            <ul className="mt-3 divide-y divide-white/[0.08]">
+              {questions.map((q, idx) => (
+                <li
+                  key={`${q.parameter_id}-${idx}`}
+                  className="py-3 text-sm text-[#D8D3D0] first:pt-1"
                 >
-                  {label}
-                </label>
-                {isUnresolved && (
-                  <span className="font-mono text-[10px] text-amber-300/80">
-                    Unresolved
+                  <span className="font-medium text-[#FF6A1A]">
+                    {getParameterTitle(q.parameter_id)}
+                  </span>{" "}
+                  <span className="font-mono text-[11px] text-[#B9B3B0]">
+                    ({PRIORITY_LABELS[q.priority] ?? q.priority})
                   </span>
-                )}
-              </div>
-              <input
-                id={inputId}
-                type="text"
-                value={val}
-                onChange={(e) => handleListChange(key, e.target.value)}
-                onBlur={() => handleListBlur(key)}
-                placeholder="Comma-separated items..."
-                className={`mt-1.5 w-full rounded-xs border-0 border-b bg-transparent py-2 text-sm outline-none transition-colors placeholder:text-[#78726E] focus:border-[#E5531B] focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FF6A1A] ${
-                  isUnresolved
-                    ? "border-amber-400/40 text-amber-200/90"
-                    : "border-white/[0.14] text-[#FFFFFF]"
-                }`}
-              />
-            </div>
-          );
-        })}
+                  : {q.text}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       </div>
     </section>
   );

@@ -1,14 +1,24 @@
 "use client";
 
 import { useState } from "react";
-import type { Finding, FindingStatus } from "@/types/analysis";
 import { EvidenceSnippet } from "@/components/EvidenceSnippet";
+import {
+  PARAMETER_GUIDANCE,
+  PRIORITY_LABELS,
+  STATUS_LABELS,
+  getParameterTitle,
+} from "@/lib/plainLanguage";
+import type { Finding, FindingStatus } from "@/types/analysis";
 
 interface FindingsPanelProps {
   findings: Finding[];
   originalText: string;
   answersById?: Record<string, string>;
-  onUpdateFinding: (index: number, updated: Finding) => void;
+  onUpdateFinding: (
+    index: number,
+    updated: Finding,
+    manualBriefValue?: string
+  ) => void;
   onDismissFinding: (index: number) => void;
 }
 
@@ -17,28 +27,43 @@ interface EditDraftState {
   index: number;
   reason: string;
   status: FindingStatus;
+  manualBriefValue: string;
 }
 
-const GROUPS: { status: FindingStatus; title: string; badge: string }[] = [
-  {
-    status: "Conflict",
-    title: "Conflicts",
-    badge: "border-rose-400/30 bg-rose-500/12 text-rose-300",
-  },
+const GROUPS: {
+  status: FindingStatus;
+  title: string;
+  description: string;
+  emptyText: string;
+  badge: string;
+}[] = [
   {
     status: "Confirmed",
-    title: "Confirmed",
+    title: "What we understood",
+    description: "Requirements clearly stated in your description or follow-up answers.",
+    emptyText: "No requirements are confirmed yet. Answer the questions to fill in details.",
     badge: "border-emerald-400/30 bg-emerald-500/12 text-emerald-300",
   },
   {
     status: "Unclear",
-    title: "Unclear",
+    title: "What needs clarification",
+    description: "Details that are ambiguous, too broad, or need confirmation.",
+    emptyText: "Nothing currently needs clarification.",
     badge: "border-amber-400/30 bg-amber-500/12 text-amber-300",
   },
   {
     status: "Missing",
-    title: "Missing",
+    title: "What is still missing",
+    description: "Important project details not provided yet.",
+    emptyText: "All tracked project details have been addressed.",
     badge: "border-white/15 bg-white/[0.05] text-[#B9B3B0]",
+  },
+  {
+    status: "Conflict",
+    title: "Potential conflicts",
+    description: "Requirements that may contradict each other or need a decision.",
+    emptyText: "No potential conflicts detected.",
+    badge: "border-rose-400/30 bg-rose-500/12 text-rose-300",
   },
 ];
 
@@ -67,16 +92,25 @@ export function FindingsPanel({
       index: idx,
       reason: f.reason,
       status: f.status,
+      manualBriefValue: "",
     });
   };
 
   const saveEdit = (idx: number, f: Finding) => {
     if (!activeEdit) return;
-    onUpdateFinding(idx, {
-      ...f,
-      reason: activeEdit.reason,
-      status: activeEdit.status,
-    });
+    const manualValue =
+      activeEdit.status === "Confirmed"
+        ? activeEdit.manualBriefValue.trim() || undefined
+        : undefined;
+    onUpdateFinding(
+      idx,
+      {
+        ...f,
+        reason: activeEdit.reason,
+        status: activeEdit.status,
+      },
+      manualValue
+    );
     setEditState(null);
   };
 
@@ -96,63 +130,59 @@ export function FindingsPanel({
 
         return (
           <div key={group.status}>
-            <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
-              <h3 className="font-serif text-2xl leading-tight tracking-[-0.01em] text-[#FFFFFF]">
-                {group.title}
-              </h3>
+            <div className="flex items-end justify-between gap-3 border-b border-white/[0.08] pb-3">
+              <div>
+                <h3 className="font-serif text-2xl leading-tight tracking-[-0.01em] text-[#FFFFFF]">
+                  {group.title}
+                </h3>
+                <p className="mt-1 text-xs text-[#B9B3B0]">{group.description}</p>
+              </div>
               <span
-                className={`rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-medium tabular-nums ${group.badge}`}
+                className={`shrink-0 rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-medium tabular-nums ${group.badge}`}
               >
                 {items.length}
               </span>
             </div>
 
             {items.length === 0 ? (
-              <p className="mt-4 text-xs text-[#B9B3B0]/70">
-                No {group.status.toLowerCase()} findings.
-              </p>
+              <p className="mt-4 text-xs text-[#B9B3B0]/70">{group.emptyText}</p>
             ) : (
               <ul className="mt-2 divide-y divide-white/[0.08]">
                 {items.map(({ finding, index }) => {
                   const statusSelectId = `finding-status-${finding.parameter_id}-${index}`;
                   const reasonInputId = `finding-reason-${finding.parameter_id}-${index}`;
                   const isEditing = editingIndex === index && activeEdit !== null;
+                  const title = getParameterTitle(finding.parameter_id, finding.label);
+                  const guidance = PARAMETER_GUIDANCE[finding.parameter_id];
+                  const importanceLabel =
+                    PRIORITY_LABELS[finding.priority] ?? finding.priority;
 
                   return (
                     <li
                       key={finding.finding_id || `${finding.parameter_id}-${index}`}
-                      className="min-w-0 py-5 first:pt-4 last:pb-1"
+                      className={`min-w-0 py-5 first:pt-4 last:pb-1 ${
+                        group.status === "Conflict"
+                          ? "border-l-2 border-rose-400/55 pl-4"
+                          : ""
+                      }`}
                     >
                       <div className="flex flex-wrap items-start justify-between gap-3">
                         <div className="flex min-w-0 flex-wrap items-center gap-2">
                           <span className="text-[15px] font-medium text-[#FFFFFF] wrap-anywhere">
-                            {finding.label}
+                            {title}
                           </span>
                           <span
                             className={`rounded border px-2 py-0.5 font-mono text-[10px] font-medium uppercase tracking-[0.06em] ${PRIORITY_STYLES[finding.priority] ?? PRIORITY_STYLES.Optional}`}
                           >
-                            {finding.priority}
+                            {importanceLabel}
                           </span>
-                          <span className="rounded border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-[10px] text-[#B9B3B0]">
-                            {finding.applicability}
-                          </span>
-                          {finding.resolution && finding.resolution.state !== "unresolved" && (
-                            <span className="rounded border border-emerald-400/25 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] uppercase text-emerald-300">
-                              {finding.resolution.state}
-                            </span>
-                          )}
-                          {finding.vague_term && (
-                            <span className="wrap-anywhere rounded border border-purple-400/25 bg-purple-500/12 px-2 py-0.5 font-mono text-[10px] font-medium text-purple-200">
-                              Vague: &ldquo;{finding.vague_term}&rdquo;
-                            </span>
-                          )}
                         </div>
 
                         <div className="flex items-center gap-4">
                           <button
                             type="button"
                             onClick={() => startEdit(index, finding)}
-                            aria-label={`Edit ${finding.label}`}
+                            aria-label={`Edit ${title}`}
                             className="text-xs font-medium text-[#B9B3B0] transition-colors hover:text-[#FF6A1A] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FF6A1A]"
                           >
                             Edit
@@ -160,10 +190,10 @@ export function FindingsPanel({
                           <button
                             type="button"
                             onClick={() => handleDismiss(index)}
-                            aria-label={`Dismiss ${finding.label}`}
+                            aria-label={`Remove ${title}`}
                             className="text-xs font-medium text-[#B9B3B0]/80 transition-colors hover:text-rose-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FF6A1A]"
                           >
-                            Dismiss
+                            Remove
                           </button>
                         </div>
                       </div>
@@ -198,26 +228,26 @@ export function FindingsPanel({
                                 )
                               }
                               style={{ colorScheme: "dark" }}
-                              className="rounded-md border border-white/15 bg-[#141318] px-2.5 py-1 text-xs text-white outline-none focus:border-[#E5531B] focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FF6A1A]"
+                              className="rounded-md border border-white/15 bg-[#141318] px-2.5 py-1 text-xs text-white outline-none focus:border-[#E5531B] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FF6A1A]"
                             >
                               <option value="Confirmed" className="bg-[#141318] text-white">
-                                Confirmed
+                                {STATUS_LABELS.Confirmed}
                               </option>
                               <option value="Unclear" className="bg-[#141318] text-white">
-                                Unclear
+                                {STATUS_LABELS.Unclear}
                               </option>
                               <option value="Missing" className="bg-[#141318] text-white">
-                                Missing
+                                {STATUS_LABELS.Missing}
                               </option>
                               <option value="Conflict" className="bg-[#141318] text-white">
-                                Conflict
+                                {STATUS_LABELS.Conflict}
                               </option>
                             </select>
                           </div>
 
                           <div>
                             <label htmlFor={reasonInputId} className="sr-only">
-                              Finding reason for {finding.label}
+                              Explanation for {title}
                             </label>
                             <textarea
                               id={reasonInputId}
@@ -230,9 +260,40 @@ export function FindingsPanel({
                                 )
                               }
                               rows={2}
-                              className="w-full resize-y rounded-xs border-0 border-b border-white/[0.14] bg-transparent py-1.5 text-xs leading-relaxed text-[#FFFFFF] placeholder:text-[#78726E] outline-none focus:border-[#E5531B] focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FF6A1A]"
+                              className="w-full resize-y rounded-xs border-0 border-b border-white/[0.14] bg-transparent py-1.5 text-xs leading-relaxed text-[#FFFFFF] placeholder:text-[#78726E] outline-none focus:border-[#E5531B]"
                             />
                           </div>
+
+                          {activeEdit.status === "Confirmed" &&
+                            (!finding.evidence || finding.evidence.length === 0) &&
+                            !finding.quote?.trim() &&
+                            !finding.quote_2?.trim() && (
+                              <div>
+                                <label
+                                  htmlFor={`finding-manual-brief-${finding.parameter_id}-${index}`}
+                                  className="block font-mono text-[10px] uppercase tracking-[0.12em] text-[#B9B3B0]"
+                                >
+                                  Confirmed detail for the brief
+                                </label>
+                                <input
+                                  id={`finding-manual-brief-${finding.parameter_id}-${index}`}
+                                  type="text"
+                                  value={activeEdit.manualBriefValue}
+                                  onChange={(e) =>
+                                    setEditState((prev) =>
+                                      prev
+                                        ? {
+                                            ...prev,
+                                            manualBriefValue: e.target.value,
+                                          }
+                                        : null
+                                    )
+                                  }
+                                  placeholder="Enter confirmed detail to include in your brief..."
+                                  className="mt-1 w-full rounded-xs border-0 border-b border-white/[0.14] bg-transparent py-1.5 text-xs text-[#FFFFFF] placeholder:text-[#78726E] outline-none focus:border-[#E5531B]"
+                                />
+                              </div>
+                            )}
 
                           <div className="flex items-center gap-4 pt-1">
                             <button
@@ -252,9 +313,27 @@ export function FindingsPanel({
                           </div>
                         </div>
                       ) : (
-                        <p className="mt-2 text-sm leading-relaxed text-[#B9B3B0] wrap-anywhere">
-                          {finding.reason}
-                        </p>
+                        <div className="mt-2 space-y-1.5">
+                          <p className="text-sm leading-relaxed text-[#B9B3B0] wrap-anywhere">
+                            {finding.reason}
+                          </p>
+                          {finding.status === "Unclear" && finding.vague_term && (
+                            <p className="text-xs text-amber-200/90 wrap-anywhere">
+                              Unclear phrase:{" "}
+                              <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-medium text-amber-200">
+                                &ldquo;{finding.vague_term}&rdquo;
+                              </span>
+                            </p>
+                          )}
+                          {finding.status === "Missing" && guidance?.whyItMatters && (
+                            <p className="text-xs leading-relaxed text-[#B9B3B0]/80">
+                              <span className="font-medium text-[#D8D3D0]">
+                                Why it matters:{" "}
+                              </span>
+                              {guidance.whyItMatters}
+                            </p>
+                          )}
+                        </div>
                       )}
 
                       <EvidenceSnippet

@@ -685,3 +685,159 @@ def test_direct_service_enforces_configured_input_limits_and_raw_lengths() -> No
     )
     assert res.project_type == "Mobile App"
 
+
+def test_client_answer_extraction_gap_fallback_and_conflict_resolution(monkeypatch) -> None:
+    """When Stage 3 extracts nothing for a client_answer, deterministic fallback preserves exact evidence safely."""
+
+    async def fake_classify(text, client):
+        return (
+            ClassificationOutput(
+                domain="Software & Technology",
+                project_type="Website",
+                confidence=0.9,
+            ),
+            [],
+        )
+
+    async def fake_extract(text, specs, client, *, source="original_request", source_id="original_request"):
+        # Simulate Qwen3 extracting nothing for client_answer
+        return [], []
+
+    async def fake_label(
+        text,
+        statements,
+        specs,
+        client,
+        *,
+        source="original_request",
+        source_id="original_request",
+        previous_findings=None,
+    ):
+        return [], []
+
+    async def fake_questions(findings, specs, client):
+        return [], []
+
+    monkeypatch.setattr(analysis_service, "classify_request", fake_classify)
+    monkeypatch.setattr(analysis_service, "extract_statements", fake_extract)
+    monkeypatch.setattr(analysis_service, "label_statuses", fake_label)
+    monkeypatch.setattr(analysis_service, "generate_questions", fake_questions)
+
+    bakery_text = (
+        "Hi! We need a modern e-commerce website for our local bakery with online payments "
+        "and a daily pastry menu. Maybe let customers log in for loyalty points, but keep it "
+        "a simple static site if possible. Looking to launch next month."
+    )
+    pass1 = asyncio.run(analysis_service.analyze_project_request(text=bakery_text))
+    wt1 = next(f for f in pass1.findings if f.parameter_id == "website_type")
+    assert wt1.status == "Unclear"
+    assert any(ev.quote for ev in wt1.evidence)
+
+    # 1. Bakery answer prioritizing online payments with "simple" modifier updates website_type -> Unclear
+    bakery_ans_text = (
+        "Prioritize online payments and ordering functionality. Customer login and loyalty points "
+        "are optional and should be excluded from the initial version. The website should remain "
+        "as simple as possible while supporting online payments."
+    )
+    pass2_bakery = asyncio.run(
+        analysis_service.analyze_project_request(
+            text=bakery_text,
+            client_answers=[
+                ClientAnswer(
+                    answer_id="ans_website_type_1",
+                    parameter_id="website_type",
+                    text=bakery_ans_text,
+                )
+            ],
+            previous_findings=pass1.findings,
+        )
+    )
+    assert all(f.status != "Conflict" for f in pass2_bakery.findings)
+    wt = next(f for f in pass2_bakery.findings if f.parameter_id == "website_type")
+    assert wt.status == "Unclear"
+    assert wt.vague_term == "simple"
+    ans_ev = next(ev for ev in wt.evidence if ev.source == "client_answer")
+    assert ans_ev.source_id == "ans_website_type_1"
+    assert ans_ev.quote == bakery_ans_text
+    assert (ans_ev.quote_start, ans_ev.quote_end) == (0, len(bakery_ans_text))
+    assert any(ev.source == "original_request" for ev in wt.evidence)
+    assert wt.resolution is not None and wt.resolution.state == "unresolved"
+
+    # 2. Ambiguous answer keeps website_type Unclear and preserves exact trimmed offsets
+    ambig_raw = "  Make it a simple site and decide later.  "
+    ambig_ans = ClientAnswer(
+        answer_id="ans_wt_ambig",
+        parameter_id="website_type",
+        text=ambig_raw,
+    )
+    pass2_ambig = asyncio.run(
+        analysis_service.analyze_project_request(
+            text=bakery_text,
+            client_answers=[ambig_ans],
+            previous_findings=pass1.findings,
+        )
+    )
+    wt_ambig = next(f for f in pass2_ambig.findings if f.parameter_id == "website_type")
+    assert wt_ambig.status == "Unclear"
+    ambig_ev = next(ev for ev in wt_ambig.evidence if ev.source == "client_answer")
+    assert ambig_ev.source_id == "ans_wt_ambig"
+    assert ambig_ev.quote == ambig_raw.strip()
+    assert ambig_ans.text[ambig_ev.quote_start:ambig_ev.quote_end] == ambig_raw.strip()
+
+    # 3. Explicit static-site choice rejecting online payments stays Unclear without auto-Confirming when fallback is used
+    static_ans = "Keep it a static site only, no online payments or user login."
+    pass2_static = asyncio.run(
+        analysis_service.analyze_project_request(
+            text=bakery_text,
+            client_answers=[
+                ClientAnswer(
+                    answer_id="ans_wt_static",
+                    parameter_id="website_type",
+                    text=static_ans,
+                )
+            ],
+            previous_findings=pass1.findings,
+        )
+    )
+    assert all(f.status != "Conflict" for f in pass2_static.findings)
+    wt_static = next(f for f in pass2_static.findings if f.parameter_id == "website_type")
+    assert wt_static.status == "Unclear"
+    assert any(ev.source == "client_answer" and ev.source_id == "ans_wt_static" for ev in wt_static.evidence)
+
+    # 4. Answer restating both sides keeps website_type Unclear
+    pass2_both = asyncio.run(
+        analysis_service.analyze_project_request(
+            text=bakery_text,
+            client_answers=[
+                ClientAnswer(
+                    answer_id="ans_wt_both",
+                    parameter_id="website_type",
+                    text="Keep it a static site and also support online payments.",
+                )
+            ],
+            previous_findings=pass1.findings,
+        )
+    )
+    wt_both = next(f for f in pass2_both.findings if f.parameter_id == "website_type")
+    assert wt_both.status == "Unclear"
+
+    # 5. Retracted/superseded answer omitted from client_answers cannot re-enter via previous_findings
+    pass3_retracted = asyncio.run(
+        analysis_service.analyze_project_request(
+            text=bakery_text,
+            client_answers=[],
+            previous_findings=pass2_bakery.findings,
+        )
+    )
+    wt_retracted = next(
+        f for f in pass3_retracted.findings if f.parameter_id == "website_type"
+    )
+    assert wt_retracted.status == "Unclear"
+    assert all(ev.source_id != "ans_website_type_1" for ev in wt_retracted.evidence)
+    assert any("ans_website_type_1" in w for w in pass3_retracted.warnings)
+
+    # 6. Blank/invalid answer_id is rejected by AnalyzeRequest validation
+    with pytest.raises(ValueError):
+        ClientAnswer(answer_id="   ", parameter_id="website_type", text="Static site")
+
+
