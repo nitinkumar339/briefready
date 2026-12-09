@@ -54,6 +54,34 @@ def _is_supported_brief_project_type(project_type: str | None) -> bool:
     return False
 
 
+def _extract_confirmed_quotes(finding: Finding) -> list[str]:
+    """Select brief quotes for a Confirmed finding, omitting superseded evidence on resolution."""
+    resolved_via_client = finding.resolution is not None and any(
+        ev.new_status == "Confirmed" and ev.source == "client_answer"
+        for ev in finding.resolution.history
+    )
+    if resolved_via_client and finding.evidence:
+        client_quotes = [
+            ev.quote.strip()
+            for ev in finding.evidence
+            if ev.source == "client_answer" and ev.quote.strip()
+        ]
+        if client_quotes:
+            return client_quotes
+
+    if finding.evidence:
+        evidence_quotes = [ev.quote.strip() for ev in finding.evidence if ev.quote.strip()]
+        if evidence_quotes:
+            return evidence_quotes
+
+    quotes: list[str] = []
+    if finding.quote and finding.quote.strip():
+        quotes.append(finding.quote.strip())
+    if finding.quote_2 and finding.quote_2.strip():
+        quotes.append(finding.quote_2.strip())
+    return quotes
+
+
 def generate_brief(
     project_type: str | None,
     validated_findings: list[Finding],
@@ -70,30 +98,9 @@ def generate_brief(
         if finding.status != "Confirmed" or finding.applicability != "Applicable":
             continue
 
-        resolved_from_conflict = (
-            finding.resolution is not None
-            and any(
-                ev.previous_status == "Conflict" and ev.new_status == "Confirmed"
-                for ev in finding.resolution.history
-            )
-        )
-        if resolved_from_conflict and finding.evidence:
-            client_quotes = [
-                ev.quote.strip()
-                for ev in finding.evidence
-                if ev.source == "client_answer" and ev.quote.strip()
-            ]
-            if client_quotes:
-                confirmed_by_param.setdefault(finding.parameter_id, []).extend(client_quotes)
-                continue
-
-        quote = finding.quote.strip() if finding.quote else ""
-        if not quote:
-            continue
-        quotes = [quote]
-        if finding.quote_2 and finding.quote_2.strip():
-            quotes.append(finding.quote_2.strip())
-        confirmed_by_param.setdefault(finding.parameter_id, []).extend(quotes)
+        quotes = _extract_confirmed_quotes(finding)
+        if quotes:
+            confirmed_by_param.setdefault(finding.parameter_id, []).extend(quotes)
 
     data: dict[str, object] = {
         "draft_notice": DRAFT_NOTICE,

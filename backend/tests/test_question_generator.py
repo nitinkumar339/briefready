@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
+
+import pytest
 
 from app.pipeline.parameter_selector import select_parameters
+from app.pipeline import question_generator
 from app.pipeline.question_generator import (
     QuestionGeneratorOutput,
     _fallback_questions,
@@ -190,7 +194,8 @@ def test_conflict_preserved_when_unclear_or_missing_precedes_it() -> None:
     assert "member portal" in questions[0].text
 
 
-def test_llm_invalid_response_retries_once_then_falls_back_for_all_priorities() -> None:
+def test_llm_invalid_response_retries_once_then_falls_back_for_all_priorities(monkeypatch) -> None:
+    monkeypatch.setattr(question_generator.settings, "question_llm_phrasing_enabled", True)
     specs = select_parameters("Website", 0.9)
     findings = [
         Finding(
@@ -335,3 +340,348 @@ def test_deterministic_fallback_output_is_stable() -> None:
     run2 = _fallback_questions(findings, param_map)
     assert run1 == run2
     assert [q.priority for q in run1] == ["Blocker", "Important", "Optional"]
+
+
+def test_public_question_generator_interface_and_unknown_param_rejection() -> None:
+    sig = inspect.signature(generate_questions)
+    assert list(sig.parameters.keys()) == [
+        "validated_findings",
+        "parameter_specs",
+        "llm_client",
+    ]
+
+    specs = select_parameters("Website", 0.9)
+    findings = [
+        Finding(
+            parameter_id="hallucinated_param",
+            label="Hallucinated Param",
+            status="Missing",
+            reason="Invented parameter.",
+            priority="Blocker",
+            applicability="Applicable",
+        ),
+        Finding(
+            parameter_id="budget",
+            label="Budget",
+            status="Missing",
+            reason="Missing budget.",
+            priority="Blocker",
+            applicability="Applicable",
+        ),
+    ]
+    llm = _StubLLMClient(
+        [
+            QuestionGeneratorOutput(
+                questions=[
+                    Question(
+                        parameter_id="hallucinated_param",
+                        text="Should not appear for unknown param?",
+                        priority="Blocker",
+                    ),
+                    Question(
+                        parameter_id="other_unknown",
+                        text="Also unknown?",
+                        priority="Important",
+                    ),
+                    Question(
+                        parameter_id="budget",
+                        text="What is your approved budget range?",
+                        priority="Blocker",
+                    ),
+                ]
+            )
+        ]
+    )
+
+    questions, warnings = asyncio.run(generate_questions(findings, specs, llm))
+    assert warnings == []
+    assert [q.parameter_id for q in questions] == ["budget"]
+
+
+def test_empty_questions_redundant_duplicates_and_confirmed_reask_rejected(monkeypatch) -> None:
+    monkeypatch.setattr(question_generator.settings, "question_llm_phrasing_enabled", True)
+    specs = select_parameters("Website", 0.9)
+    findings = [
+        Finding(
+            parameter_id="website_type",
+            label="Website Type",
+            status="Confirmed",
+            quote="company website",
+            reason="Explicitly confirmed.",
+            priority="Blocker",
+            applicability="Applicable",
+        ),
+        # Stale Missing on same parameter should never trigger a question
+        Finding(
+            parameter_id="website_type",
+            label="Website Type",
+            status="Missing",
+            reason="Stale missing.",
+            priority="Blocker",
+            applicability="Applicable",
+        ),
+        Finding(
+            parameter_id="timeline",
+            label="Timeline",
+            status="Missing",
+            reason="No timeline.",
+            priority="Blocker",
+            applicability="Applicable",
+        ),
+        Finding(
+            parameter_id="budget",
+            label="Budget",
+            status="Missing",
+            reason="No budget.",
+            priority="Blocker",
+            applicability="Applicable",
+        ),
+    ]
+    llm = _StubLLMClient(
+        [
+            QuestionGeneratorOutput(
+                questions=[
+                    Question(parameter_id="website_type", text="What website type?", priority="Blocker"),
+                    Question(parameter_id="timeline", text="   ", priority="Blocker"),
+                    Question(parameter_id="budget", text="What is your budget range?", priority="Blocker"),
+                    Question(parameter_id="budget", text="  what is your budget range  ", priority="Blocker"),
+                ]
+            )
+        ]
+    )
+
+    questions, _ = asyncio.run(generate_questions(findings, specs, llm))
+    assert len(questions) == 2
+    assert {q.parameter_id for q in questions} == {"timeline", "budget"}
+    timeline_q = next(q for q in questions if q.parameter_id == "timeline")
+    assert timeline_q.text.strip() != ""
+    budget_q = next(q for q in questions if q.parameter_id == "budget")
+    assert budget_q.text == "What is your budget range?"
+
+
+def test_conflict_requires_both_sides_preserved_and_supports_evidence_list() -> None:
+    from app.schemas.analysis import Evidence
+
+    specs = select_parameters("Website", 0.9)
+    findings = [
+        Finding(
+            parameter_id="payment_gateway",
+            label="Payment Gateway",
+            status="Conflict",
+            evidence=[
+                Evidence(
+                    source="original_request",
+                    source_id="original_request",
+                    quote="no payments",
+                    quote_start=0,
+                    quote_end=11,
+                ),
+                Evidence(
+                    source="client_answer",
+                    source_id="ans_1",
+                    quote="Stripe checkout",
+                    quote_start=5,
+                    quote_end=20,
+                ),
+            ],
+            reason="Contradiction across sources.",
+            priority="Blocker",
+            applicability="Applicable",
+        )
+    ]
+
+    # LLM returns generic conflict text mentioning only one side -> must be rejected & replaced
+    llm = _StubLLMClient(
+        [
+            QuestionGeneratorOutput(
+                questions=[
+                    Question(
+                        parameter_id="payment_gateway",
+                        text="There is a conflict about Stripe checkout.",
+                        priority="Blocker",
+                    )
+                ]
+            )
+        ]
+    )
+
+    questions, _ = asyncio.run(generate_questions(findings, specs, llm))
+    assert len(questions) == 1
+    assert "no payments" in questions[0].text
+    assert "Stripe checkout" in questions[0].text
+
+
+@pytest.mark.parametrize(
+    "exc_cls_name",
+    ["LLMUnavailableError", "LLMModelNotFoundError", "LLMTimeoutError"],
+)
+def test_question_generator_propagates_service_exceptions_without_retry(
+    exc_cls_name: str,
+    monkeypatch,
+) -> None:
+    from app.services import llm_client as llm_mod
+
+    monkeypatch.setattr(question_generator.settings, "question_llm_phrasing_enabled", True)
+    exc_cls = getattr(llm_mod, exc_cls_name)
+    specs = select_parameters("Website", 0.9)
+    findings = [
+        Finding(
+            parameter_id="timeline",
+            label="Timeline",
+            status="Missing",
+            reason="Missing.",
+            priority="Blocker",
+            applicability="Applicable",
+        )
+    ]
+    llm = _StubLLMClient([exc_cls("Boom")])
+
+    with pytest.raises(exc_cls):
+        asyncio.run(generate_questions(findings, specs, llm))
+    assert llm.calls == 1
+
+
+def test_parameter_aware_deduplication_preserves_shared_vague_term_across_distinct_parameters(
+    monkeypatch,
+) -> None:
+    specs = select_parameters("Website", 0.9)
+    param_map = {s.id: s for s in specs}
+    findings = [
+        Finding(
+            parameter_id="design_direction",
+            label="Design Direction",
+            status="Unclear",
+            quote="modern look",
+            reason="Vague term 'modern'.",
+            priority="Important",
+            applicability="Applicable",
+            vague_term="modern",
+        ),
+        Finding(
+            parameter_id="responsive_requirements",
+            label="Responsive Requirements",
+            status="Unclear",
+            quote="modern mobile experience",
+            reason="Vague term 'modern'.",
+            priority="Important",
+            applicability="Applicable",
+            vague_term="modern",
+        ),
+    ]
+
+    # Deterministic fallback: shared 'modern' template text must NOT drop responsive_requirements
+    fb_questions = _fallback_questions(findings, param_map)
+    assert [q.parameter_id for q in fb_questions] == [
+        "design_direction",
+        "responsive_requirements",
+    ]
+    assert fb_questions[0].text == fb_questions[1].text
+
+    # LLM path (when explicitly enabled) with identical text for both distinct parameters + a duplicate for the same parameter
+    monkeypatch.setattr(question_generator.settings, "question_llm_phrasing_enabled", True)
+    shared_text = fb_questions[0].text
+    llm = _StubLLMClient(
+        [
+            QuestionGeneratorOutput(
+                questions=[
+                    Question(
+                        parameter_id="design_direction",
+                        text=shared_text,
+                        priority="Important",
+                    ),
+                    Question(
+                        parameter_id="design_direction",
+                        text=shared_text.upper(),  # Same parameter + same normalized text -> dedupe
+                        priority="Important",
+                    ),
+                    Question(
+                        parameter_id="responsive_requirements",
+                        text=shared_text,  # Distinct parameter -> must survive
+                        priority="Important",
+                    ),
+                ]
+            )
+        ]
+    )
+
+    questions, _ = asyncio.run(generate_questions(findings, specs, llm))
+    assert [q.parameter_id for q in questions] == [
+        "design_direction",
+        "responsive_requirements",
+    ]
+
+
+def test_kb_first_questions_default_skips_llm_completely() -> None:
+    specs = select_parameters("Website", 0.9)
+    findings = [
+        Finding(
+            parameter_id="website_type",
+            label="Website Type",
+            status="Confirmed",
+            quote="e-commerce website",
+            reason="Confirmed.",
+            priority="Blocker",
+            applicability="Applicable",
+        ),
+        Finding(
+            parameter_id="design_direction",
+            label="Design Direction",
+            status="Unclear",
+            quote="modern design",
+            reason="Vague term 'modern'.",
+            priority="Important",
+            applicability="Applicable",
+            vague_term="modern",
+        ),
+        Finding(
+            parameter_id="timeline",
+            label="Timeline",
+            status="Missing",
+            reason="No deadline.",
+            priority="Blocker",
+            applicability="Applicable",
+        ),
+        Finding(
+            parameter_id="user_authentication",
+            label="User Authentication",
+            status="Conflict",
+            quote="no login",
+            quote_start=0,
+            quote_end=8,
+            quote_2="member portal",
+            quote_2_start=15,
+            quote_2_end=28,
+            reason="Contradiction.",
+            priority="Blocker",
+            applicability="Applicable",
+        ),
+    ]
+    llm = _StubLLMClient([RuntimeError("LLM should not be called when phrasing is disabled")])
+    questions, warnings = asyncio.run(generate_questions(findings, specs, llm))
+
+    assert llm.calls == 0
+    assert warnings == []
+    assert [q.priority for q in questions] == ["Blocker", "Blocker", "Important"]
+    assert {q.parameter_id for q in questions} == {
+        "user_authentication",
+        "timeline",
+        "design_direction",
+    }
+    auth_q = next(q for q in questions if q.parameter_id == "user_authentication")
+    assert "no login" in auth_q.text and "member portal" in auth_q.text
+
+
+def test_config_defaults_and_env_example_for_kb_first_and_zero_temperature(monkeypatch) -> None:
+    from pathlib import Path
+    from app.core.config import Settings
+
+    monkeypatch.delenv("LLM_TEMPERATURE", raising=False)
+    monkeypatch.delenv("QUESTION_LLM_PHRASING_ENABLED", raising=False)
+    defaults = Settings(_env_file=None)
+    assert defaults.llm_temperature == 0.0
+    assert defaults.question_llm_phrasing_enabled is False
+
+    env_example = (Path(__file__).resolve().parents[1] / ".env.example").read_text(encoding="utf-8")
+    assert "LLM_TEMPERATURE=0" in env_example
+    assert "QUESTION_LLM_PHRASING_ENABLED=false" in env_example
+

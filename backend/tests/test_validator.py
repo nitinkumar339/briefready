@@ -874,3 +874,743 @@ def test_conflict_resolved_to_confirmed_by_clarifying_client_answer() -> None:
         previous_findings=pass1,
     )
     assert any(f.status == "Conflict" for f in pass_contradictory)
+
+
+def test_undecided_payment_provider_regression_and_client_answer_resolution() -> None:
+    from app.pipeline.brief_generator import TO_BE_CONFIRMED, generate_brief
+
+    specs = select_parameters("Website", 0.9)
+    text = (
+        "We need a website for our fitness studio. "
+        "We want to accept payments, but we have not decided which payment provider to use."
+    )
+    quote = "We want to accept payments, but we have not decided which payment provider to use."
+    start = text.index(quote)
+    end = start + len(quote)
+
+    # Pass 1: Even if Stage 4 optimistically marks Confirmed, validator must downgrade to Unclear
+    raw_pass1 = [
+        Finding(
+            parameter_id="payment_gateway",
+            label="Payment Gateway",
+            status="Confirmed",
+            evidence=[
+                Evidence(
+                    source="original_request",
+                    source_id="original_request",
+                    quote=quote,
+                    quote_start=start,
+                    quote_end=end,
+                )
+            ],
+            quote=quote,
+            quote_start=start,
+            quote_end=end,
+            reason="Client wants to accept payments.",
+            priority="Optional",
+            applicability="Applicable",
+        )
+    ]
+    pass1, _ = validate_findings(text, raw_pass1, specs)
+    pg1 = next(f for f in pass1 if f.parameter_id == "payment_gateway")
+    assert pg1.status == "Unclear"
+    assert pg1.evidence[0].source == "original_request"
+    assert pg1.evidence[0].source_id == "original_request"
+    assert pg1.evidence[0].quote == quote
+    assert text[pg1.evidence[0].quote_start:pg1.evidence[0].quote_end] == quote
+
+    brief1 = generate_brief("Website", pass1)
+    assert brief1.payment_gateway == TO_BE_CONFIRMED
+
+    # Pass 2: Client answer specifies Razorpay -> Confirmed & brief uses only resolving evidence
+    answer_text = "Use Razorpay. Customers should pay online when booking."
+    ans = ClientAnswer(
+        answer_id="ans_payment_1",
+        parameter_id="payment_gateway",
+        text=answer_text,
+    )
+    raw_pass2 = [
+        raw_pass1[0],
+        Finding(
+            parameter_id="payment_gateway",
+            label="Payment Gateway",
+            status="Confirmed",
+            evidence=[
+                Evidence(
+                    source="client_answer",
+                    source_id="ans_payment_1",
+                    quote="Use Razorpay",
+                    quote_start=0,
+                    quote_end=len("Use Razorpay"),
+                )
+            ],
+            quote="Use Razorpay",
+            quote_start=0,
+            quote_end=len("Use Razorpay"),
+            reason="Client selected Razorpay.",
+            priority="Optional",
+            applicability="Applicable",
+        ),
+    ]
+    pass2, _ = validate_findings(
+        text, raw_pass2, specs, client_answers=[ans], previous_findings=pass1
+    )
+    pg2 = next(f for f in pass2 if f.parameter_id == "payment_gateway")
+    assert pg2.status == "Confirmed"
+    assert [(ev.source, ev.source_id, ev.quote) for ev in pg2.evidence] == [
+        ("client_answer", "ans_payment_1", "Use Razorpay"),
+        ("original_request", "original_request", quote),
+    ]
+    assert pg2.resolution is not None
+    assert pg2.resolution.state == "resolved"
+    assert pg2.resolution.history[-1].previous_status == "Unclear"
+    assert pg2.resolution.history[-1].new_status == "Confirmed"
+    assert pg2.resolution.history[-1].source == "client_answer"
+    assert pg2.resolution.history[-1].source_id == "ans_payment_1"
+
+    brief2 = generate_brief("Website", pass2)
+    assert brief2.payment_gateway == "Use Razorpay"
+    assert "not decided" not in brief2.payment_gateway.lower()
+
+
+def test_previous_findings_multiple_entries_and_historical_evidence_preservation() -> None:
+    specs = select_parameters("Website", 0.9)
+    text = "We need online booking for classes, and undecided payment setup."
+    booking_q = "online booking for classes"
+    b_start = text.index(booking_q)
+    b_end = b_start + len(booking_q)
+
+    # 1. Multiple previous findings on one parameter (e.g. features) with raw=[] -> both preserved & deduped
+    ans_feat = ClientAnswer(
+        answer_id="ans_feat_prev",
+        parameter_id="features",
+        text="Add waiting list notifications.",
+    )
+    prev_multi = [
+        Finding(
+            finding_id="finding:features",
+            parameter_id="features",
+            label="Features",
+            status="Confirmed",
+            evidence=[
+                Evidence(
+                    source="original_request",
+                    source_id="original_request",
+                    quote=booking_q,
+                    quote_start=b_start,
+                    quote_end=b_end,
+                )
+            ],
+            reason="Initial booking feature.",
+            priority="Blocker",
+            applicability="Applicable",
+        ),
+        Finding(
+            finding_id="finding:features",
+            parameter_id="features",
+            label="Features",
+            status="Confirmed",
+            evidence=[
+                Evidence(
+                    source="client_answer",
+                    source_id="ans_feat_prev",
+                    quote="Add waiting list notifications.",
+                    quote_start=0,
+                    quote_end=len("Add waiting list notifications."),
+                ),
+                # Overlapping original_request evidence to test deduplication
+                Evidence(
+                    source="original_request",
+                    source_id="original_request",
+                    quote=booking_q,
+                    quote_start=b_start,
+                    quote_end=b_end,
+                ),
+            ],
+            resolution=ResolutionMetadata(
+                state="resolved",
+                history=[
+                    ResolutionEvent(
+                        previous_status="Unclear",
+                        new_status="Confirmed",
+                        source="client_answer",
+                        source_id="ans_feat_prev",
+                        evidence_index=0,
+                        explanation="Added feature detail.",
+                    )
+                ],
+            ),
+            reason="Follow-up feature.",
+            priority="Blocker",
+            applicability="Applicable",
+        ),
+    ]
+
+    carried_res, _ = validate_findings(
+        text, [], specs, client_answers=[ans_feat], previous_findings=prev_multi
+    )
+    feat = next(f for f in carried_res if f.parameter_id == "features")
+    assert feat.finding_id == "finding:features"
+    assert feat.status == "Confirmed"
+    assert [(ev.source, ev.source_id, ev.quote) for ev in feat.evidence] == [
+        ("original_request", "original_request", booking_q),
+        ("client_answer", "ans_feat_prev", "Add waiting list notifications."),
+    ]
+    assert feat.resolution is not None
+    assert feat.resolution.state == "resolved"
+    assert len(feat.resolution.history) == 1
+
+    # 2. Current pass emits ONLY client_answer finding (omits original_request) -> historical original_request kept
+    pay_q = "undecided payment setup"
+    p_start = text.index(pay_q)
+    p_end = p_start + len(pay_q)
+    prev_pg = [
+        Finding(
+            finding_id="custom-pg-id",
+            parameter_id="payment_gateway",
+            label="Payment Gateway",
+            status="Unclear",
+            evidence=[
+                Evidence(
+                    source="original_request",
+                    source_id="original_request",
+                    quote=pay_q,
+                    quote_start=p_start,
+                    quote_end=p_end,
+                )
+            ],
+            reason="Payment provider undecided.",
+            priority="Optional",
+            applicability="Applicable",
+        )
+    ]
+    ans_pg = ClientAnswer(
+        answer_id="ans_pg_only",
+        parameter_id="payment_gateway",
+        text="Use Stripe checkout.",
+    )
+    raw_client_only = [
+        Finding(
+            parameter_id="payment_gateway",
+            label="Payment Gateway",
+            status="Confirmed",
+            evidence=[
+                Evidence(
+                    source="client_answer",
+                    source_id="ans_pg_only",
+                    quote="Use Stripe checkout.",
+                    quote_start=0,
+                    quote_end=len("Use Stripe checkout."),
+                )
+            ],
+            reason="Client chose Stripe.",
+            priority="Optional",
+            applicability="Applicable",
+        )
+    ]
+    resolved_res, _ = validate_findings(
+        text,
+        raw_client_only,
+        specs,
+        client_answers=[ans_pg],
+        previous_findings=prev_pg,
+    )
+    pg = next(f for f in resolved_res if f.parameter_id == "payment_gateway")
+    assert pg.finding_id == "custom-pg-id"
+    assert pg.status == "Confirmed"
+    assert [(ev.source, ev.source_id, ev.quote) for ev in pg.evidence] == [
+        ("client_answer", "ans_pg_only", "Use Stripe checkout."),
+        ("original_request", "original_request", pay_q),
+    ]
+    assert pg.resolution is not None
+    assert pg.resolution.state == "resolved"
+    assert pg.resolution.history[-1].source == "client_answer"
+    assert pg.resolution.history[-1].source_id == "ans_pg_only"
+    assert pg.resolution.history[-1].evidence_index == 0
+
+
+def test_conflict_detection_scopes_client_answers_to_relevant_parameters() -> None:
+    specs = select_parameters("Website", 0.9)
+    # Unrelated integrations answer mentions "user login" and "online payments", which match
+    # conflict keywords for user_authentication / features / payment_gateway, but integrations
+    # is unrelated to those conflict rules and must NOT trigger false conflicts.
+    text = "We need a static site with no login and no payments."
+    unrelated_answers = [
+        ClientAnswer(
+            answer_id="ans_int_noise",
+            parameter_id="integrations",
+            text="Keep CRM free; maybe later we research external APIs without user login or online payments.",
+        ),
+        ClientAnswer(
+            answer_id="ans_notes_tl",
+            parameter_id="timeline",
+            text="No checkout launch needed before June; separate phase handles shopping cart research.",
+        ),
+    ]
+
+    no_false_conflict, _ = validate_findings(
+        text, [], specs, client_answers=unrelated_answers
+    )
+    assert [f for f in no_false_conflict if f.status == "Conflict"] == []
+
+    # Relevant contradictory answer on user_authentication MUST trigger Conflict with exact source_ids
+    relevant_contradiction = [
+        *unrelated_answers,
+        ClientAnswer(
+            answer_id="ans_auth_portal",
+            parameter_id="user_authentication",
+            text="Members need a member portal with login.",
+        ),
+    ]
+    with_conflict, _ = validate_findings(
+        text, [], specs, client_answers=relevant_contradiction
+    )
+    conflicts = [f for f in with_conflict if f.status == "Conflict"]
+    assert len(conflicts) == 1
+    assert conflicts[0].finding_id == "conflict:no_login_vs_auth_required"
+    assert [(ev.source, ev.source_id) for ev in conflicts[0].evidence] == [
+        ("original_request", "original_request"),
+        ("client_answer", "ans_auth_portal"),
+    ]
+
+    # Resolving client_answer on user_authentication resolves the conflict cleanly even with unrelated noise
+    text_in_req = "We need a website with no login, plus a member portal."
+    pass1_conflicts, _ = validate_findings(text_in_req, [], specs)
+    assert len([f for f in pass1_conflicts if f.status == "Conflict"]) == 1
+
+    resolving_ans = ClientAnswer(
+        answer_id="ans_auth_resolve",
+        parameter_id="user_authentication",
+        text="Require user login for members only.",
+    )
+    raw_resolve = [
+        Finding(
+            parameter_id="user_authentication",
+            label="User Authentication",
+            status="Confirmed",
+            evidence=[
+                Evidence(
+                    source="client_answer",
+                    source_id="ans_auth_resolve",
+                    quote="Require user login for members only.",
+                    quote_start=0,
+                    quote_end=len("Require user login for members only."),
+                )
+            ],
+            reason="Clarified auth.",
+            priority="Important",
+            applicability="Applicable",
+        )
+    ]
+    resolved_pass2, _ = validate_findings(
+        text_in_req,
+        raw_resolve,
+        specs,
+        client_answers=[*unrelated_answers, resolving_ans],
+        previous_findings=pass1_conflicts,
+    )
+    assert [f for f in resolved_pass2 if f.status == "Conflict"] == []
+    auth = next(f for f in resolved_pass2 if f.parameter_id == "user_authentication")
+    assert auth.status == "Confirmed"
+    assert auth.resolution is not None and auth.resolution.state == "resolved"
+
+
+def test_validator_validates_vague_term_against_kb_quotes_case_and_multisource() -> None:
+    specs = select_parameters("Website", 0.9)
+    text = "Build a website supporting modern browsers; need custom scope and launch unclear."
+    mb_q = "modern browsers"
+    cs_q = "custom scope"
+    lu_q = "launch unclear"
+
+    ans_asap = ClientAnswer(
+        answer_id="ans_tl_asap",
+        parameter_id="timeline",
+        text="Deliver ASAP",
+    )
+
+    raw = [
+        # 1. Valid KB term "modern" hit by context_exception ("modern browsers") -> cleared, Unclear kept
+        Finding(
+            parameter_id="responsive_requirements",
+            label="Responsive Requirements",
+            status="Unclear",
+            evidence=[
+                Evidence(
+                    source="original_request",
+                    source_id="original_request",
+                    quote=mb_q,
+                    quote_start=text.index(mb_q),
+                    quote_end=text.index(mb_q) + len(mb_q),
+                )
+            ],
+            reason="Unclear compatibility details.",
+            priority="Important",
+            applicability="Applicable",
+            vague_term="modern",
+        ),
+        # 2. Unknown vague_term -> cleared, Unclear status kept intact (not invented)
+        Finding(
+            parameter_id="features",
+            label="Features",
+            status="Unclear",
+            evidence=[
+                Evidence(
+                    source="original_request",
+                    source_id="original_request",
+                    quote=cs_q,
+                    quote_start=text.index(cs_q),
+                    quote_end=text.index(cs_q) + len(cs_q),
+                )
+            ],
+            reason="Custom scope ambiguous.",
+            priority="Blocker",
+            applicability="Applicable",
+            vague_term="nonexistent_kb_term",
+        ),
+        # 3. Valid KB term "fast" absent from quote -> cleared, Unclear kept
+        Finding(
+            parameter_id="website_type",
+            label="Website Type",
+            status="Unclear",
+            evidence=[
+                Evidence(
+                    source="original_request",
+                    source_id="original_request",
+                    quote=lu_q,
+                    quote_start=text.index(lu_q),
+                    quote_end=text.index(lu_q) + len(lu_q),
+                )
+            ],
+            reason="Needs clarification.",
+            priority="Blocker",
+            applicability="Applicable",
+            vague_term="fast",
+        ),
+        # 4. Multiple source evidence items with case mismatch ("asap" vs "ASAP") -> canonical "ASAP"
+        Finding(
+            parameter_id="timeline",
+            label="Timeline",
+            status="Unclear",
+            evidence=[
+                Evidence(
+                    source="original_request",
+                    source_id="original_request",
+                    quote=lu_q,
+                    quote_start=text.index(lu_q),
+                    quote_end=text.index(lu_q) + len(lu_q),
+                ),
+                Evidence(
+                    source="client_answer",
+                    source_id="ans_tl_asap",
+                    quote="Deliver ASAP",
+                    quote_start=0,
+                    quote_end=len("Deliver ASAP"),
+                ),
+            ],
+            reason="Still urgent/unclear.",
+            priority="Blocker",
+            applicability="Applicable",
+            vague_term="asap",
+        ),
+    ]
+
+    validated, _ = validate_findings(text, raw, specs, client_answers=[ans_asap])
+    by_param = {f.parameter_id: f for f in validated}
+
+    assert by_param["responsive_requirements"].status == "Unclear"
+    assert by_param["responsive_requirements"].vague_term is None
+
+    assert by_param["features"].status == "Unclear"
+    assert by_param["features"].vague_term is None
+
+    assert by_param["website_type"].status == "Unclear"
+    assert by_param["website_type"].vague_term is None
+
+    assert by_param["timeline"].status == "Unclear"
+    assert by_param["timeline"].vague_term == "ASAP"
+
+
+def test_historical_resolved_client_answer_preserved_when_raw_emits_only_original_unclear() -> None:
+    specs = select_parameters("Website", 0.9)
+    text = "Need a studio site launching next month."
+    orig_q = "next month"
+    o_start = text.index(orig_q)
+    o_end = o_start + len(orig_q)
+
+    ans_tl = ClientAnswer(
+        answer_id="ans_tl_resolved",
+        parameter_id="timeline",
+        text="Launch on July 15, 2027.",
+    )
+    prior_event = ResolutionEvent(
+        previous_status="Unclear",
+        new_status="Confirmed",
+        source="client_answer",
+        source_id="ans_tl_resolved",
+        evidence_index=0,
+        explanation="Resolved in pass 2.",
+    )
+    prev_resolved = [
+        Finding(
+            finding_id="custom-tl-resolved",
+            parameter_id="timeline",
+            label="Timeline",
+            status="Confirmed",
+            evidence=[
+                Evidence(
+                    source="client_answer",
+                    source_id="ans_tl_resolved",
+                    quote="Launch on July 15, 2027.",
+                    quote_start=0,
+                    quote_end=len("Launch on July 15, 2027."),
+                )
+            ],
+            resolution=ResolutionMetadata(state="resolved", history=[prior_event]),
+            reason="Specific date provided.",
+            priority="Blocker",
+            applicability="Applicable",
+        )
+    ]
+
+    # Case A: New raw_findings emits ONLY Unclear original_request, omitting client_answer draft
+    raw_orig_only = [
+        Finding(
+            parameter_id="timeline",
+            label="Timeline",
+            status="Unclear",
+            evidence=[
+                Evidence(
+                    source="original_request",
+                    source_id="original_request",
+                    quote=orig_q,
+                    quote_start=o_start,
+                    quote_end=o_end,
+                )
+            ],
+            reason="Relative timeframe in original request.",
+            priority="Blocker",
+            applicability="Applicable",
+        )
+    ]
+    res_preserved, warn_a = validate_findings(
+        text,
+        raw_orig_only,
+        specs,
+        client_answers=[ans_tl],
+        previous_findings=prev_resolved,
+    )
+    assert warn_a == []
+    tl_a = next(f for f in res_preserved if f.parameter_id == "timeline")
+    assert tl_a.finding_id == "custom-tl-resolved"
+    assert tl_a.status == "Confirmed"
+    assert tl_a.resolution is not None
+    assert tl_a.resolution.state == "resolved"
+    assert tl_a.resolution.history == [prior_event]
+    assert [(ev.source, ev.source_id, ev.quote) for ev in tl_a.evidence] == [
+        ("client_answer", "ans_tl_resolved", "Launch on July 15, 2027."),
+        ("original_request", "original_request", orig_q),
+    ]
+
+    # Case B: Historical client_answer is absent -> invalid previous evidence dropped and finding reopens cleanly
+    res_reopened, warn_b = validate_findings(
+        text,
+        raw_orig_only,
+        specs,
+        client_answers=[],
+        previous_findings=prev_resolved,
+    )
+    assert any("ans_tl_resolved" in w for w in warn_b)
+    tl_b = next(f for f in res_reopened if f.parameter_id == "timeline")
+    assert tl_b.finding_id == "custom-tl-resolved"
+    assert tl_b.status == "Unclear"
+    assert tl_b.resolution is not None
+    assert tl_b.resolution.state == "reopened"
+    assert tl_b.resolution.history[-1].previous_status == "Confirmed"
+    assert tl_b.resolution.history[-1].new_status == "Unclear"
+    assert [(ev.source, ev.quote) for ev in tl_b.evidence] == [("original_request", orig_q)]
+
+    # Case C: Replaced/updated vague answer ("ASAP") invalidates stale July 15 quote and does not override newer answer
+    updated_vague_ans = ClientAnswer(
+        answer_id="ans_tl_resolved",
+        parameter_id="timeline",
+        text="ASAP",
+    )
+    raw_new_unclear = [
+        Finding(
+            parameter_id="timeline",
+            label="Timeline",
+            status="Confirmed",
+            evidence=[
+                Evidence(
+                    source="client_answer",
+                    source_id="ans_tl_resolved",
+                    quote="ASAP",
+                    quote_start=0,
+                    quote_end=4,
+                )
+            ],
+            reason="Updated answer.",
+            priority="Blocker",
+            applicability="Applicable",
+        )
+    ]
+    res_stale, warn_c = validate_findings(
+        text,
+        raw_new_unclear,
+        specs,
+        client_answers=[updated_vague_ans],
+        previous_findings=prev_resolved,
+    )
+    assert any("ans_tl_resolved" in w for w in warn_c)
+    tl_c = next(f for f in res_stale if f.parameter_id == "timeline")
+    assert tl_c.status == "Unclear"
+    assert tl_c.vague_term == "ASAP"
+    assert tl_c.resolution is not None and tl_c.resolution.state == "reopened"
+
+
+def test_explicit_missing_vs_surviving_historical_evidence_precedence() -> None:
+    specs = select_parameters("Website", 0.9)
+    text = "Build an e-commerce website with a modern look."
+    wt_q = "e-commerce website"
+    dd_q = "modern look"
+
+    ans_tl = ClientAnswer(
+        answer_id="ans_tl_valid",
+        parameter_id="timeline",
+        text="Launch on August 10.",
+    )
+    prev_findings = [
+        Finding(
+            finding_id="custom-tl-id",
+            parameter_id="timeline",
+            label="Timeline",
+            status="Confirmed",
+            evidence=[
+                Evidence(
+                    source="client_answer",
+                    source_id="ans_tl_valid",
+                    quote="Launch on August 10.",
+                    quote_start=0,
+                    quote_end=len("Launch on August 10."),
+                )
+            ],
+            resolution=ResolutionMetadata(
+                state="resolved",
+                history=[
+                    ResolutionEvent(
+                        previous_status="Missing",
+                        new_status="Confirmed",
+                        source="client_answer",
+                        source_id="ans_tl_valid",
+                        evidence_index=0,
+                        explanation="Confirmed in prior pass.",
+                    )
+                ],
+            ),
+            reason="Specific date confirmed.",
+            priority="Blocker",
+            applicability="Applicable",
+        ),
+        Finding(
+            finding_id="custom-dd-id",
+            parameter_id="design_direction",
+            label="Design Direction",
+            status="Unclear",
+            evidence=[
+                Evidence(
+                    source="original_request",
+                    source_id="original_request",
+                    quote=dd_q,
+                    quote_start=text.index(dd_q),
+                    quote_end=text.index(dd_q) + len(dd_q),
+                )
+            ],
+            reason="Subjective term 'modern'.",
+            priority="Important",
+            applicability="Applicable",
+            vague_term="modern",
+        ),
+        Finding(
+            finding_id="custom-wt-id",
+            parameter_id="website_type",
+            label="Website Type",
+            status="Confirmed",
+            evidence=[
+                Evidence(
+                    source="original_request",
+                    source_id="original_request",
+                    quote=wt_q,
+                    quote_start=text.index(wt_q),
+                    quote_end=text.index(wt_q) + len(wt_q),
+                )
+            ],
+            reason="Website type confirmed.",
+            priority="Blocker",
+            applicability="Applicable",
+        ),
+    ]
+
+    # Case A & B: New raw_findings explicitly emits Missing while valid historical evidence survives
+    raw_explicit_missing = [
+        Finding(
+            parameter_id="timeline",
+            label="Timeline",
+            status="Missing",
+            reason="Not mentioned in current snippet.",
+            priority="Blocker",
+            applicability="Applicable",
+        ),
+        Finding(
+            parameter_id="design_direction",
+            label="Design Direction",
+            status="Missing",
+            reason="Not mentioned in current snippet.",
+            priority="Important",
+            applicability="Applicable",
+        ),
+    ]
+    res_valid, warn_valid = validate_findings(
+        text,
+        raw_explicit_missing,
+        specs,
+        client_answers=[ans_tl],
+        previous_findings=prev_findings,
+    )
+    assert warn_valid == []
+    by_param_valid = {f.parameter_id: f for f in res_valid}
+
+    # Valid Confirmed historical evidence survives explicit Missing and keeps resolution history
+    tl = by_param_valid["timeline"]
+    assert tl.finding_id == "custom-tl-id"
+    assert tl.status == "Confirmed"
+    assert tl.evidence[0].quote == "Launch on August 10."
+    assert tl.resolution is not None and tl.resolution.state == "resolved"
+    assert "Not mentioned" not in tl.reason
+
+    # Valid Unclear historical evidence stays Unclear (never promoted to Confirmed)
+    dd = by_param_valid["design_direction"]
+    assert dd.finding_id == "custom-dd-id"
+    assert dd.status == "Unclear"
+    assert dd.vague_term == "modern"
+    assert dd.evidence[0].quote == dd_q
+    assert "Not mentioned" not in dd.reason
+
+    # Case C: When historical client_answer evidence fails revalidation, explicit Missing remains Missing (reopened)
+    res_invalid, warn_invalid = validate_findings(
+        text,
+        [raw_explicit_missing[0]],
+        specs,
+        client_answers=[],
+        previous_findings=[prev_findings[0]],
+    )
+    assert any("ans_tl_valid" in w for w in warn_invalid)
+    tl_invalid = next(f for f in res_invalid if f.parameter_id == "timeline")
+    assert tl_invalid.finding_id == "custom-tl-id"
+    assert tl_invalid.status == "Missing"
+    assert tl_invalid.evidence == []
+    assert tl_invalid.resolution is not None and tl_invalid.resolution.state == "reopened"
+
+
+
+
+
